@@ -9,7 +9,29 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { nextReviewDate } from '@/lib/card'
 import type { ReviewPlanData } from '@/lib/types'
+
+const DAY_MS = 86_400_000
+
+/** UTC 日索引（按 tzOffset 偏移到当地日历日）。 */
+function localDayIndex(d: Date, tzOffsetMin: number): number {
+  const localMs = d.getTime() - tzOffsetMin * 60_000
+  return Math.floor(localMs / DAY_MS)
+}
+
+/** 解析 ReviewPlan.days（JSON number[]），过滤非有限数并升序排序。 */
+function parsePlanDays(raw: string): number[] {
+  try {
+    const parsed: unknown = JSON.parse(raw || '[]')
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((d): d is number => typeof d === 'number' && Number.isFinite(d))
+      .sort((a, b) => a - b)
+  } catch {
+    return []
+  }
+}
 
 export const runtime = 'nodejs'
 
@@ -195,6 +217,57 @@ export async function PATCH(req: NextRequest) {
           where: { id: { in: cardIds } },
           data: { activePlanId: planId },
         })
+
+        // ---- 即时排期（修复「应用计划不生效」：以前要等每张卡被复习一次才安排）----
+        // 为每张卡计算计划的下一个里程碑并写入 nextReviewAt，应用后立即出现在待复习队列。
+        // 语义与 POST /api/review 的计划驱动调度一致：
+        //   无进度记录 → 按 createdAt 推算 elapsed；全部过期（旧卡）→ 以 now 重锚；
+        //   已有 ReviewPlanItem 进度 → 按最大 scheduledDay 推进。
+        try {
+          const days = parsePlanDays(plan.days)
+          if (days.length > 0) {
+            const now = new Date()
+            const cards = await db.card.findMany({
+              where: { id: { in: cardIds } },
+              select: { id: true, createdAt: true },
+            })
+            // 只统计已完成的计划项（未完成项是"已排期未做"的里程碑，
+            // 误计入 max 会导致重排时找不到下一里程碑而跳过——排期不生效）
+            const progress = await db.reviewPlanItem.groupBy({
+              by: ['cardId'],
+              where: { cardId: { in: cardIds }, planId, completedAt: { not: null } },
+              _max: { scheduledDay: true },
+            })
+            const maxDayByCard = new Map(progress.map((p) => [p.cardId, p._max.scheduledDay ?? -1]))
+            for (const c of cards) {
+              const anchor = c.createdAt
+              let nextDay: number | undefined
+              const lastDay = maxDayByCard.get(c.id)
+              if (lastDay !== undefined && lastDay >= 0) {
+                nextDay = days.find((d) => d > lastDay)
+              } else {
+                const elapsed = localDayIndex(now, 0) - localDayIndex(anchor, 0)
+                nextDay = days.find((d) => d > elapsed)
+                if (nextDay === undefined && days[days.length - 1] > 0) {
+                  // 旧卡首次应用：以现在为锚重开一轮
+                  nextDay = days.find((d) => d > 0)
+                }
+              }
+              if (nextDay === undefined) continue
+              let next = nextReviewDate(anchor, nextDay, 0)
+              if (next.getTime() <= now.getTime()) {
+                next = nextReviewDate(now, nextDay, 0)
+              }
+              await db.card.update({
+                where: { id: c.id },
+                data: { nextReviewAt: next },
+              })
+            }
+          }
+        } catch (err) {
+          // 排期失败不影响绑定结果，仅记录
+          console.error('[PATCH /api/plans] schedule after assign failed:', err)
+        }
         return NextResponse.json({ ok: true, assigned: cardIds.length, planId })
       }
 
