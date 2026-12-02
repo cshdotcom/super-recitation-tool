@@ -11,7 +11,77 @@ permissions:
   packages: write
 
 jobs:
+  # ---------- 镜像级登录冒烟测试：不通过就不推镜像 ----------
+  # 复现经典部署故障：宿主机 ./data 由 Docker 以 root 创建（bind mount），
+  # 旧镜像固定 node 用户运行 → 无写权限 → SQLite 打不开 → /api/auth/* 全 500
+  # → 登录页探测失败、用户被锁在门外。入口脚本(gosu 自愈)必须让此场景通过。
+  test-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t beishuba:test .
+
+      - name: Simulate root-owned host data dir
+        run: |
+          mkdir -p ./data
+          sudo chown -R root:root ./data
+          ls -ld ./data
+
+      - name: Run container (compose-like root-owned ./data bind mount)
+        run: |
+          docker run -d --name gbs -p 3000:3000 -v "$PWD/data:/app/data" beishuba:test
+          for i in $(seq 1 60); do
+            if curl -sf -m 3 http://127.0.0.1:3000/api/auth/me >/dev/null 2>&1; then
+              echo "auth/me ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "auth/me never became ready"; docker logs gbs | tail -40; exit 1
+
+      - name: Auth smoke test (register → me → login → me)
+        run: |
+          set -e
+          # 1. 未注册探测
+          curl -sf http://127.0.0.1:3000/api/auth/me | grep -q '"registered":false' \
+            || { echo 'FAIL: fresh /me should be registered=false'; exit 1; }
+          # 2. 注册 → 201 + Set-Cookie
+          CODE=$(curl -s -o /tmp/reg.json -w '%{http_code}' -c /tmp/cj.txt \
+            -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"ci","password":"ci123456"}')
+          [ "$CODE" = "201" ] || { echo "FAIL: register HTTP $CODE $(cat /tmp/reg.json)"; exit 1; }
+          grep -qi 'sb_session' /tmp/cj.txt || { echo 'FAIL: register set no sb_session cookie'; exit 1; }
+          # 3. 会话保持
+          curl -sf -b /tmp/cj.txt http://127.0.0.1:3000/api/auth/me | grep -q '"username":"ci"' \
+            || { echo 'FAIL: session cookie not honored after register'; exit 1; }
+          # 4. 登出后重新登录
+          curl -sf -b /tmp/cj.txt -X POST http://127.0.0.1:3000/api/auth/logout >/dev/null || true
+          rm -f /tmp/cj2.txt
+          CODE=$(curl -s -o /tmp/login.json -w '%{http_code}' -c /tmp/cj2.txt \
+            -X POST http://127.0.0.1:3000/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"ci","password":"ci123456"}')
+          [ "$CODE" = "200" ] || { echo "FAIL: login HTTP $CODE $(cat /tmp/login.json)"; exit 1; }
+          grep -qi 'sb_session' /tmp/cj2.txt || { echo 'FAIL: login set no sb_session cookie'; exit 1; }
+          # 5. 新会话有效
+          curl -sf -b /tmp/cj2.txt http://127.0.0.1:3000/api/auth/me | grep -q '"username":"ci"' \
+            || { echo 'FAIL: session cookie not honored after login'; exit 1; }
+          echo 'AUTH SMOKE TEST PASSED'
+
+      - name: Print container logs on failure
+        if: failure()
+        run: docker logs gbs 2>&1 | tail -60
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f gbs || true
+
   build-and-push:
+    needs: test-image
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -35,6 +105,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable={{tag}}
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -48,6 +119,7 @@ jobs:
 
   # ---------- standalone tarball（可直接下载运行，无需 Docker）----------
   build-standalone:
+    needs: test-image
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

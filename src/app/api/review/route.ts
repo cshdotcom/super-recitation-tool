@@ -59,19 +59,21 @@ function parsePlanDays(raw: string): number[] {
 /**
  * 计划驱动调度：根据卡片的 activePlanId 计划，推算「下一次该复习的日期」。
  *
- * 锚点 anchor = 卡片创建时间（card.createdAt）—— 计划天数是「自创建日起的第 N 天」
- * 的绝对偏移（标准艾宾浩斯语义：[0,1,2,4,7,15] 表示创建当天/第1/2/4/7/15 天各复习一次）。
- * 若改用 lastReviewedAt 作锚点，连续按期复习时 elapsed 恒为 0/1，会卡在第 1/2 天
- * 无法推进到 4/7/15 —— 故此处固定用 createdAt，保证计划按里程碑顺序正确推进。
+ * 进度游标优先用已落库的 ReviewPlanItem（scheduledDay）—— 与卡片创建时间无关，
+ * 这样「给旧卡片绑定计划」也能从当前进度正确推进（此前锚定 createdAt 的实现里，
+ * 创建超过 15 天的旧卡绑定艾宾浩斯计划会因所有天数 ≤ elapsed 而直接失效回退 FSRS）。
  *
- * elapsed = anchor → now 的本地日历日差（整数天）。
- * nextDay = plan.days 中第一个 > elapsed 的偏移（严格大于，避免当天重复到期）。
- *   - 命中 → nextReviewAt = anchor 当地零点 + nextDay 天（复用 nextReviewDate 锚定逻辑）。
- *   - 未命中（所有 plan.days ≤ elapsed，计划已走完）→ 返回 null，回退 FSRS nextReviewAt。
+ * 无落库记录时按 createdAt 推算 elapsed：
+ *   - 未走完 → nextDay = 第一个 > elapsed 的偏移。
+ *   - 已全部过期（旧卡首次绑定）→ 以「现在」为新锚点重开一轮（从 day>0 继续），
+ *     用户主动绑计划的真实意图是"从现在开始按这个节奏复习"。
+ * 有记录但计划走完（最大 scheduledDay ≥ 最后一个 day）→ 返回 null 回退 FSRS。
  *
- * 返回 { nextReviewAt, scheduledDay, planId } 或 null（无计划 / 计划不存在 / 计划已耗尽）。
+ * 里程碑日期 = 锚点 + nextDay 天；若算出的日期已过期（落后于进度/换设备补卡），
+ * 以 now 重新锚定，保证 nextReviewAt 永远在未来。
  */
 async function computePlanSchedule(
+  cardId: string,
   activePlanId: string,
   anchor: Date,
   now: Date,
@@ -81,14 +83,35 @@ async function computePlanSchedule(
   if (!plan) return null
   const days = parsePlanDays(plan.days)
   if (days.length === 0) return null
-  const elapsed = localDayIndex(now, tzOffsetMin) - localDayIndex(anchor, tzOffsetMin)
-  const nextDay = days.find((d) => d > elapsed)
-  if (nextDay === undefined) return null
-  return {
-    nextReviewAt: nextReviewDate(anchor, nextDay, tzOffsetMin),
-    scheduledDay: nextDay,
-    planId: plan.id,
+
+  let anchorDate = anchor
+  let nextDay: number | undefined
+
+  // 1) 有落库进度 → 按游标推进
+  const lastItem = await db.reviewPlanItem.findFirst({
+    where: { cardId, planId: plan.id },
+    orderBy: { scheduledDay: 'desc' },
+  })
+  if (lastItem) {
+    nextDay = days.find((d) => d > lastItem.scheduledDay)
+  } else {
+    // 2) 无记录 → 按 createdAt 推算
+    const elapsed = localDayIndex(now, tzOffsetMin) - localDayIndex(anchor, tzOffsetMin)
+    nextDay = days.find((d) => d > elapsed)
+    if (nextDay === undefined && days[days.length - 1] > 0) {
+      // 旧卡首次绑定：全部天数相对创建日已过期 → 以现在为锚重开一轮
+      anchorDate = now
+      nextDay = days.find((d) => d > 0)
+    }
   }
+  if (nextDay === undefined) return null
+
+  // 3) 里程碑日期；已过期则换 now 锚（追赶进度，不排到过去）
+  let next = nextReviewDate(anchorDate, nextDay, tzOffsetMin)
+  if (next.getTime() <= now.getTime()) {
+    next = nextReviewDate(now, nextDay, tzOffsetMin)
+  }
+  return { nextReviewAt: next, scheduledDay: nextDay, planId: plan.id }
 }
 
 export async function POST(req: NextRequest) {
@@ -183,7 +206,7 @@ export async function POST(req: NextRequest) {
     // 锚点固定为卡片创建时间（createdAt）—— 见 computePlanSchedule 注释。
     const anchor = card.createdAt
     const planSchedule = card.activePlanId
-      ? await computePlanSchedule(card.activePlanId, anchor, now, tzOffset)
+      ? await computePlanSchedule(cardId, card.activePlanId, anchor, now, tzOffset)
       : null
     const finalNextReviewAt = planSchedule ? planSchedule.nextReviewAt : result.nextReviewAt
 

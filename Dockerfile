@@ -29,8 +29,9 @@ FROM node:22-slim AS runner
 WORKDIR /app
 
 # openssl: required by the Prisma query engine on Debian slim images.
+# gosu: entrypoint 以 root 修正 /app/data 属主后降权到 node 运行。
 RUN apt-get update -y \
-  && apt-get install -y --no-install-recommends openssl ca-certificates \
+  && apt-get install -y --no-install-recommends openssl ca-certificates gosu \
   && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
@@ -39,7 +40,7 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     DATABASE_URL=file:/app/data/beishuba.db
 
-# Non-root user; /app/data holds the SQLite database (bind-mounted volume).
+# /app/data holds the SQLite database (bind-mounted volume).
 RUN mkdir -p /app/data \
   && chown -R node:node /app/data \
   && chown -R node:node /app
@@ -60,12 +61,14 @@ COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 # Prisma schema（启动时 db push 自动迁移需要）
 COPY --from=builder --chown=node:node /app/prisma ./prisma
 
+# 入口脚本：root 启动 → chown 数据卷 → gosu 降权为 node → db push（失败可见）
+# → node server.js。修复「宿主机 ./data 被 Docker 以 root 创建导致 node 无写
+# 权限、SQLite 打不开、/api/auth/* 全 500、无法登录」的部署问题。
+COPY --chown=node:node docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN chmod +x /app/docker-entrypoint.sh
+
 EXPOSE 3000
 
-USER node
-
-# 启动前自动迁移数据库（prisma db push）：确保 schema 新增列（如 SM-2 复习字段
-# nextReviewAt/ease/interval/reviewCount/lastReviewedAt）在 SQLite 中存在，
-# 否则 /api/review/due 等查询会因列不存在而 500。SQLite 加列是非破坏性的。
-# --skip-generate：client 已在构建阶段生成，无需重复。
-CMD ["sh", "-c", "./node_modules/.bin/prisma db push --skip-generate --accept-data-loss 2>/dev/null; node server.js"]
+# 注意：不设 USER node —— 默认以 root 启动以便入口脚本能修正挂载卷属主，
+# 随后立即降权为 node 运行应用（比固定 node 用户多一步自愈，少一类 500）。
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
