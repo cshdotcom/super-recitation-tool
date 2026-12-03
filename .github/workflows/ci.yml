@@ -1,0 +1,68 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Compile (bun + Next.js)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: bunx prisma generate
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+
+      - name: Initialize SQLite schema
+        run: bunx prisma db push --skip-generate
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+
+      - name: Build application
+        run: bun run build
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+          NEXT_TELEMETRY_DISABLED: '1'
+
+      - name: Package standalone build
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          cd .next/standalone
+          zip -rq "$GITHUB_WORKSPACE/super-recitation-standalone.zip" .
+          cd "$GITHUB_WORKSPACE"
+          echo "packaged: $(du -h super-recitation-standalone.zip)"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: standalone-build
+          path: .next/standalone
+          retention-days: 7
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          gh release create "${{ github.ref_name }}" super-recitation-standalone.zip \
+            --title "背书吧 ${{ github.ref_name }}" \
+            --notes "由 GitHub Actions 自动编译发布。产物为 standalone 构建包（super-recitation-standalone.zip），解压后使用 bun server.js 或 node server.js 启动。"
+        env:
+          GH_TOKEN: ${{ github.token }}
