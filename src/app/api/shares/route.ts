@@ -124,11 +124,13 @@ export async function GET() {
         cardId: s.cardId,
         refId: s.refId,
         title:
-          s.kind === 'paper'
-            ? s.title || paperTitleMap.get(s.refId) || '（试卷已删除）'
-            : s.kind === 'conversation'
-              ? s.title || convTitleMap.get(s.refId) || '（对话已删除）'
-              : titleMap.get(s.cardId) ?? '（卡片已删除）',
+          s.kind === 'tts'
+            ? s.title || '朗读分享'
+            : s.kind === 'paper'
+              ? s.title || paperTitleMap.get(s.refId) || '（试卷已删除）'
+              : s.kind === 'conversation'
+                ? s.title || convTitleMap.get(s.refId) || '（对话已删除）'
+                : titleMap.get(s.cardId) ?? '（卡片已删除）',
         // kind='paper' 时为源试卷 id（试卷夹「已分享」标记匹配用），其余为空串
         paperId: s.kind === 'paper' ? (parsePaperShareMeta(s.cardId)?.sourceId ?? '') : '',
         expiresAt: s.expiresAt ? s.expiresAt.toISOString() : null,
@@ -148,14 +150,16 @@ export async function POST(req: NextRequest) {
     if (!user) return NextResponse.json({ error: '未登录' }, { status: 401 })
     const body = await req.json().catch(() => ({}))
 
-    // ---- 创建分享（书籍内容 / AI 对话 / 对话所选消息 / 试卷）----
+    // ---- 创建分享（书籍内容 / AI 对话 / 对话所选消息 / 试卷 / TTS 朗读）----
     if (body?.action === 'create') {
       const kind =
         body.kind === 'conversation'
           ? 'conversation'
           : body.kind === 'paper'
             ? 'paper'
-            : 'card'
+            : body.kind === 'tts'
+              ? 'tts'
+              : 'card'
       const days =
         typeof body.days === 'number' && Number.isFinite(body.days)
           ? Math.round(body.days)
@@ -299,6 +303,138 @@ export async function POST(req: NextRequest) {
         })
       }
 
+      // ---- TTS 朗读分享（v2.10.0+）：勾选的朗读块合成/取缓存 → 音频转存
+      //      Upload（公开可读）→ Share.kind='tts'，cardId 复用存元数据
+      //      { items:[{uploadId,title}], sourceCardId }（与试卷快照元数据同思路）。
+      //      公开分享页 /s/<token> 列出各块音频播放器。 ----
+      if (kind === 'tts') {
+        const rawItems = Array.isArray(body.items) ? body.items : []
+        const items: { text: string; title: string }[] = []
+        for (const it of rawItems) {
+          if (!it || typeof it !== 'object') continue
+          const ri = it as Record<string, unknown>
+          const text = typeof ri.text === 'string' ? ri.text : ''
+          if (!text.trim()) continue
+          items.push({ text, title: typeof ri.title === 'string' ? ri.title.slice(0, 60) : '' })
+        }
+        if (items.length === 0) {
+          return NextResponse.json({ error: '没有可分享的朗读内容' }, { status: 400 })
+        }
+        if (items.length > 50) {
+          return NextResponse.json({ error: '单次分享最多 50 块朗读' }, { status: 400 })
+        }
+        const cardId = typeof body.cardId === 'string' ? body.cardId : ''
+        const cardTitle =
+          typeof body.cardTitle === 'string' && body.cardTitle.trim()
+            ? body.cardTitle.trim()
+            : '朗读'
+        const voice = typeof body.voice === 'string' && body.voice.trim() ? body.voice.trim() : ''
+        const speed = typeof body.speed === 'number' && Number.isFinite(body.speed) ? body.speed : 1
+
+        // 读取 TTS 引擎设置（与 /api/tts 同口径）
+        const ttsRow = (await db.settings.findUnique({
+          where: { id: 'singleton' },
+        })) as unknown as Record<string, unknown> | null
+        const ttsProvider: 'zai' | 'custom' | 'browser' =
+          ttsRow?.ttsProvider === 'custom'
+            ? 'custom'
+            : ttsRow?.ttsProvider === 'browser'
+              ? 'browser'
+              : 'zai'
+        if (ttsProvider === 'browser') {
+          return NextResponse.json(
+            { error: '浏览器语音无法分享，请切换 z-ai 或第三方引擎' },
+            { status: 400 },
+          )
+        }
+        const engineSettings = {
+          provider: ttsProvider,
+          baseURL: typeof ttsRow?.ttsBaseURL === 'string' ? (ttsRow.ttsBaseURL as string) : '',
+          apiKey: typeof ttsRow?.ttsApiKey === 'string' ? (ttsRow.ttsApiKey as string) : '',
+          model: typeof ttsRow?.ttsModel === 'string' ? (ttsRow.ttsModel as string) : '',
+        }
+        const effVoice = voice || (ttsProvider === 'custom' ? 'alloy' : 'tongtong')
+
+        const { synthesize, ttsCacheHash } = await import('@/lib/tts-engine')
+        const uploadIds: { uploadId: string; title: string }[] = []
+        for (const item of items) {
+          // 命中缓存直接复用；否则合成并写缓存（省 token：分享与朗读共用缓存）
+          const hash = ttsCacheHash(ttsProvider, effVoice, speed, item.text)
+          let audio: Buffer | null = null
+          let mime = 'audio/wav'
+          const cached = await db.ttsCache.findUnique({ where: { textHash: hash } }).catch(() => null)
+          if (cached && cached.data) {
+            audio = Buffer.from(cached.data, 'base64')
+            mime = cached.mime
+            void db.ttsCache
+              .update({ where: { id: cached.id }, data: { hits: { increment: 1 }, lastUsedAt: new Date() } })
+              .catch(() => {})
+          } else {
+            const r = await synthesize({
+              text: item.text,
+              voice: effVoice,
+              speed,
+              settings: engineSettings,
+            })
+            audio = r.audio
+            mime = r.mime
+            try {
+              if (audio.length > 0 && audio.length <= 6 * 1024 * 1024) {
+                await db.ttsCache.upsert({
+                  where: { textHash: hash },
+                  create: {
+                    cardId,
+                    cardTitle,
+                    text: item.text,
+                    textHash: hash,
+                    provider: ttsProvider,
+                    voice: effVoice,
+                    speed,
+                    mime,
+                    data: audio.toString('base64'),
+                    bytes: audio.length,
+                  },
+                  update: { data: audio.toString('base64'), bytes: audio.length, mime },
+                })
+              }
+            } catch {
+              /* 缓存写失败不影响分享 */
+            }
+          }
+          // 转存 Upload —— GET /api/upload/:id 公开可读，访客分享页直接播
+          const up = await db.upload.create({
+            data: {
+              mime,
+              data: audio.toString('base64'),
+              bytes: audio.length,
+            },
+          })
+          uploadIds.push({ uploadId: up.id, title: item.title || item.text.slice(0, 30) })
+        }
+
+        const meta = JSON.stringify({ items: uploadIds, sourceCardId: cardId })
+        const created = await db.share.create({
+          data: {
+            token: genToken(),
+            kind: 'tts',
+            refId: '',
+            cardId: meta,
+            title: `${cardTitle} · 朗读`,
+            expiresAt,
+          },
+        })
+        return NextResponse.json({
+          share: {
+            id: created.id,
+            token: created.token,
+            kind: 'tts',
+            title: created.title,
+            count: uploadIds.length,
+            expiresAt: expiresAt ? expiresAt.toISOString() : null,
+          },
+        })
+      }
+
       const cardId = typeof body.cardId === 'string' ? body.cardId : ''
       if (!cardId) return NextResponse.json({ error: '缺少 cardId' }, { status: 400 })
       const card = await db.card.findUnique({ where: { id: cardId }, select: { title: true } })
@@ -340,12 +476,28 @@ export async function DELETE(req: NextRequest) {
     if (ids.length === 0) return NextResponse.json({ error: '缺少 ids' }, { status: 400 })
     // 取消分享前先找出指向快照对话/快照试卷的分享（取消时级联清理快照，防孤儿数据）
     const shares = await db.share.findMany({
-      where: { id: { in: ids }, kind: { in: ['conversation', 'paper'] } },
-      select: { refId: true, kind: true },
+      where: { id: { in: ids }, kind: { in: ['conversation', 'paper', 'tts'] } },
+      select: { refId: true, kind: true, cardId: true },
     })
     const snapshotIds: string[] = []
     const paperSnapIds: string[] = []
+    const ttsUploadIds: string[] = []
     for (const s of shares) {
+      if (s.kind === 'tts') {
+        // TTS 朗读分享：级联清理元数据里引用的 Upload 音频
+        try {
+          const meta = JSON.parse(s.cardId || '{}') as { items?: unknown }
+          if (Array.isArray(meta.items)) {
+            for (const it of meta.items as unknown[]) {
+              const rid = (it as Record<string, unknown>)?.uploadId
+              if (typeof rid === 'string' && rid) ttsUploadIds.push(rid)
+            }
+          }
+        } catch {
+          /* 元数据损坏时跳过清理 */
+        }
+        continue
+      }
       if (s.kind === 'paper') {
         // 试卷分享的 refId 恒指向 source='shared' 快照试卷
         paperSnapIds.push(s.refId)
@@ -364,6 +516,9 @@ export async function DELETE(req: NextRequest) {
     }
     if (paperSnapIds.length > 0) {
       await db.paper.deleteMany({ where: { id: { in: paperSnapIds } } })
+    }
+    if (ttsUploadIds.length > 0) {
+      await db.upload.deleteMany({ where: { id: { in: ttsUploadIds } } })
     }
     return NextResponse.json({ deleted: res.count })
   } catch (err: unknown) {

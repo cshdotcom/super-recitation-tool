@@ -27,6 +27,7 @@ import { Switch } from '@/components/ui/switch'
 import { Slider } from '@/components/ui/slider'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Select,
@@ -66,8 +67,6 @@ export function AlgorithmConfigDialog({
   const [algorithm, setAlgorithm] = React.useState<AlgorithmType>('fsrs')
   const [config, setConfig] = React.useState<AlgorithmConfig>(defaultConfig())
   const [templates, setTemplates] = React.useState<AlgorithmTemplateData[]>([])
-  // 预览基准记忆状态：单书作用域=该书真实 srsState；全局作用域=明确标注的示例卡
-  const previewMemory = React.useRef<{ s: number; d: number; reps: number; state: string } | null>(null)
   const [followGlobal, setFollowGlobal] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [preview, setPreview] = React.useState<CardPreview | null>(null)
@@ -81,8 +80,8 @@ export function AlgorithmConfigDialog({
       try {
         const cfgUrl = scope === 'card' && cardId ? `/api/algorithms/config?cardId=${cardId}` : '/api/algorithms/config'
         const [cfgRes, tplRes] = await Promise.all([
-          fetch(cfgUrl, { cache: 'no-store' }).then((r) => r.json()),
-          fetch('/api/algorithms/templates', { cache: 'no-store' }).then((r) => r.json()),
+          fetch(cfgUrl).then((r) => r.json()),
+          fetch('/api/algorithms/templates').then((r) => r.json()),
         ])
         if (!alive) return
         const g = cfgRes.global
@@ -93,18 +92,6 @@ export function AlgorithmConfigDialog({
         setConfig(mergeConfig(resolved?.config ?? g?.config))
         setFollowGlobal(scope === 'card' && !cardCfg?.algorithm)
         setTemplates(tplRes.templates ?? [])
-        // 单书作用域：用该书真实记忆状态作为预览基准（替代写死的模拟数据）
-        try {
-          const m = cardCfg?.srsState ? JSON.parse(cardCfg.srsState) : null
-          previewMemory.current =
-            m && typeof m.s === 'number'
-              ? { s: m.s, d: m.d ?? 5, reps: m.reps ?? 0, state: m.state ?? 'review' }
-              : scope === 'card'
-                ? { s: 0, d: 5, reps: 0, state: 'new' }
-                : null
-        } catch {
-          previewMemory.current = null
-        }
       } catch (e) {
         toast.error('加载算法配置失败')
       }
@@ -114,29 +101,16 @@ export function AlgorithmConfigDialog({
     }
   }, [open, scope, cardId])
 
+  // 实时预览（防抖）
   React.useEffect(() => {
     if (!open || tab !== 'preview') return
     const t = setTimeout(async () => {
       try {
-        const mem = previewMemory.current
-        const memory = mem
-          ? {
-              s: Math.max(0.01, mem.s),
-              d: mem.d,
-              reps: mem.reps,
-              lapses: 0,
-              state: mem.s > 0 ? 'review' : 'new',
-              lastGrade: 'good',
-              lastReviewAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-              step: 0,
-              history: [],
-            }
-          : { s: 3, d: 5, reps: 2, lapses: 0, state: 'review', lastGrade: 'good', lastReviewAt: new Date(Date.now() - 86400000 * 3).toISOString(), step: 0, history: [] }
         const res = await fetch('/api/algorithms/preview', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            memory,
+            memory: { s: 3, d: 5, reps: 2, lapses: 0, state: 'review', lastGrade: 'good', lastReviewAt: new Date(Date.now() - 86400000 * 3).toISOString(), step: 0, history: [] },
             config,
             algorithm,
             tzOffset: new Date().getTimezoneOffset(),
@@ -208,8 +182,8 @@ export function AlgorithmConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] w-full max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
-        <DialogHeader className="shrink-0 border-b border-border px-5 py-4">
+      <DialogContent className="max-h-[92vh] max-w-2xl overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle className="flex items-center gap-2 text-base">
             <Brain className="size-5 text-emerald-600" />
             复习算法配置
@@ -222,12 +196,7 @@ export function AlgorithmConfigDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* 弹性滚动区：flex-1 + min-h-0 + 原生 overflow-y-auto，
-            取代旧的 max-h-[70vh]（与 header/footer 的 vh 累加在矮屏溢出，
-            导致 footer 被裁掉、正文层与按钮互相覆盖——界面乱/点不到）。
-            注：Radix ScrollArea 的 viewport 百分比高度在此 flex 布局下解析为
-            内容高度（溢出 root 不裁剪），故改用原生滚动。 */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <ScrollArea className="max-h-[70vh]">
           <div className="space-y-4 px-5 py-4">
             {/* 单卡：跟随全局开关 */}
             {scope === 'card' && (
@@ -316,7 +285,7 @@ export function AlgorithmConfigDialog({
               <Tabs value={tab} onValueChange={setTab}>
                 <TabsList className="grid w-full grid-cols-4">
                   <TabsTrigger value="basic" className="text-xs">基础</TabsTrigger>
-                  <TabsTrigger value="advanced" className="text-xs">高级参数</TabsTrigger>
+                  <TabsTrigger value="advanced" className="text-xs">高级·w</TabsTrigger>
                   <TabsTrigger value="custom" className="text-xs">自定义</TabsTrigger>
                   <TabsTrigger value="preview" className="text-xs">预览</TabsTrigger>
                 </TabsList>
@@ -493,21 +462,16 @@ export function AlgorithmConfigDialog({
 
                 {/* 预览 */}
                 <TabsContent value="preview" className="mt-3 space-y-3">
-                  <p className="text-[11px] text-muted-foreground">
-                    {scope === 'card' && previewMemory.current
-                      ? `基于「${cardTitle ?? '本书'}」真实记忆状态（S=${previewMemory.current.s.toFixed(2)}, D=${previewMemory.current.d.toFixed(1)}，复习 ${previewMemory.current.reps} 次）`
-                      : '基于示例卡片（S=3.0, D=5.0，已复习 2 次）——切换参数后曲线与四档间隔实时更新'}
-                  </p>
                   <RCurve preview={preview} />
                   <FourButtonPreview preview={preview} />
                 </TabsContent>
               </Tabs>
             </div>
           </div>
-        </div>
+        </ScrollArea>
 
         {/* 底部操作条 */}
-        <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+        <div className="flex items-center gap-2 border-t border-border px-5 py-3">
           <Button variant="ghost" size="sm" className="text-xs" onClick={resetToDefault}>
             <RotateCcw className="mr-1 size-3.5" /> 重置默认
           </Button>

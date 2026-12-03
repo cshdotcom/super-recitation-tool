@@ -355,3 +355,46 @@ model AlgorithmTemplate {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+// AI 排版历史（v2.10.0+）— 完整时间轴：每次 AI 排版 / 审批应用 / 再修改 / 手动
+// 保存 / 回退都落一条记录，支持搜索、看详情（删/改/加 diff）、一键回退。
+// source: ai(AI排版) | ai-approve(审批去噪) | ai-refine(自定义需求再修改) |
+//         manual(手动保存) | revert(回退)
+// prompt  : 用户自定义需求指令（再修改输入框内容）
+// changes : 审批明细 JSON [{ from, to, reason, approved }] — AI 建议删除的
+//           无关内容片段、用户审批勾选（approved=true 同意删除）记录。
+// blockIndex: 单块排版的块号（>=0）；-1 = 全文排版。
+model FormatHistory {
+  id         String   @id @default(uuid())
+  cardId     String   @default("")
+  cardTitle  String   @default("")
+  blockIndex Int      @default(-1)
+  before     String
+  after      String
+  source     String   @default("ai")
+  prompt     String   @default("")
+  changes    String   @default("[]")
+  createdAt  DateTime @default(now())
+}
+
+// TTS 朗读缓存（v2.10.0+）— 相同内容（书内同一块文本 + 同音色 + 同倍速 +
+// 同引擎）命中直接复用已合成音频，不再重新调用 API，省 token。
+// textHash = sha256(provider|voice|speed|text) 唯一键；cardId/cardTitle 用于
+// 「按书清除 / 按书导出」的分组管理；hits 命中计数（省了多少次调用一目了然）。
+// data = base64 音频（wav/mp3 由 mime 区分）；超过上限的大块不入缓存。
+model TtsCache {
+  id         String   @id @default(uuid())
+  cardId     String   @default("")
+  cardTitle  String   @default("")
+  text       String
+  textHash   String   @unique
+  provider   String   @default("zai")
+  voice      String   @default("")
+  speed      Float    @default(1)
+  mime       String   @default("audio/wav")
+  data       String
+  bytes      Int      @default(0)
+  hits       Int      @default(0)
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+}

@@ -1,36 +1,31 @@
-// Text-to-speech — provider-aware.
-// POST /api/tts   { text, voice?, speed?, provider? }
+// Text-to-speech — provider-aware + server-side TtsCache (v2.10.0+).
+// POST /api/tts   { text, voice?, speed?, provider?, cardId?, cardTitle? }
 //
 // Providers (request `provider` overrides the settings ttsProvider):
 //   zai     -> z-ai SDK (default). Splits the text into <=900-char chunks on
 //              sentence boundaries, synthesises each chunk as WAV, extracts
-//              the PCM payload from each WAV (the SDK emits non-standard
-//              AIGC/LIST chunks before `data`), and concatenates the PCM into
+//              the PCM payload from each WAV, and concatenates the PCM into
 //              a single valid 44-byte-header WAV file. -> audio/wav
-//   custom  -> any OpenAI-compatible POST {baseURL}/audio/speech endpoint.
-//              Each chunk is requested as mp3 (frames concatenate); accepts
-//              raw audio/* responses or JSON envelopes with base64 audio
-//              (b64 / audio_b64 / data). -> upstream content-type or audio/mpeg
+//   custom  -> any OpenAI-compatible POST {baseURL}/audio/speech endpoint
+//              (frames concatenate). -> upstream content-type or audio/mpeg
 //   browser -> Web Speech API on the client; the server only answers 400
-//              browser_mode (graceful fallback — the client normally won't
-//              call this endpoint in that mode).
+//              browser_mode (graceful fallback).
+//
+// 【服务端朗读缓存】相同书内同一块内容（provider+voice+speed+text 相同）再次
+// 朗读时直接复用缓存音频，不再重新调用 API —— 省 token。响应头
+// X-Tts-Cache: hit|miss 标记命中情况（设置页的缓存统计用它/数据库统计）。
 import { NextRequest, NextResponse } from 'next/server'
-import { getZAI } from '@/lib/zai'
-import { getSessionUser } from '@/lib/auth'
 import { db } from '@/lib/db'
+import { getSessionUser } from '@/lib/auth'
+import { synthesize, ttsCacheHash, type TtsProvider } from '@/lib/tts-engine'
 
-const MAX_CHUNK = 900
 const SETTINGS_ID = 'singleton'
+/** 单条缓存体积上限（解 base64 后字节数）— 超大块不入库，防数据库膨胀。 */
+const MAX_CACHE_BYTES = 6 * 1024 * 1024
 
-type TtsProvider = 'zai' | 'custom' | 'browser'
+type TtsProviderRaw = 'zai' | 'custom' | 'browser'
 
-interface FmtInfo {
-  channels: number
-  sampleRate: number
-  bitsPerSample: number
-}
-
-function asProvider(v: unknown): TtsProvider | null {
+function asProvider(v: unknown): TtsProviderRaw | null {
   return v === 'zai' || v === 'custom' || v === 'browser' ? v : null
 }
 
@@ -38,11 +33,7 @@ function readString(v: unknown): string {
   return typeof v === 'string' ? v : ''
 }
 
-/**
- * Defensive settings read: parseSettings() in src/lib/settings.ts may not
- * surface the tts* fields yet (another agent owns that file), so read the
- * raw DB row directly and fall back gracefully (missing row/columns/DB -> zai).
- */
+/** Read the persisted TTS provider config (same defensive read as before). */
 async function getTtsSettings(): Promise<{
   provider: TtsProvider
   baseURL: string
@@ -60,140 +51,21 @@ async function getTtsSettings(): Promise<{
       model: readString(row?.ttsModel),
     }
   } catch {
-    // Schema/migration not applied yet — fall back to the built-in z-ai SDK.
     return { provider: 'zai', baseURL: '', apiKey: '', model: '' }
   }
 }
 
-/** Split text into chunks no longer than maxLen, breaking on sentence boundaries. */
-function splitTextIntoChunks(text: string, maxLen = MAX_CHUNK): string[] {
-  if (text.length <= maxLen) return [text]
-  const chunks: string[] = []
-  const parts = text.match(/[^。！？!?.\n]*[。！？!?.\n]?/g) || [text]
-  let buf = ''
-  for (const p of parts) {
-    if (!p) continue
-    if (p.length > maxLen) {
-      if (buf) {
-        chunks.push(buf)
-        buf = ''
-      }
-      for (let i = 0; i < p.length; i += maxLen) {
-        chunks.push(p.slice(i, i + maxLen))
-      }
-      continue
-    }
-    if ((buf + p).length > maxLen) {
-      if (buf) chunks.push(buf)
-      buf = p
-    } else {
-      buf += p
-    }
-  }
-  if (buf) chunks.push(buf)
-  return chunks.filter((c) => c.length > 0)
-}
-
-/** Walk the RIFF chunks of a WAV buffer, returning the fmt info and the PCM data. */
-function parseWav(buf: Buffer): { fmt: FmtInfo; pcm: Buffer } {
-  let fmt: FmtInfo | null = null
-  let pcm = Buffer.alloc(0)
-  let i = 12 // skip "RIFF" + size + "WAVE"
-  while (i + 8 <= buf.length) {
-    const id = buf.slice(i, i + 4).toString('latin1')
-    const size = buf.readUInt32LE(i + 4)
-    const bodyStart = i + 8
-    const bodyEnd = Math.min(bodyStart + size, buf.length)
-    if (id === 'fmt ') {
-      fmt = {
-        channels: buf.readUInt16LE(bodyStart + 2),
-        sampleRate: buf.readUInt32LE(bodyStart + 4),
-        bitsPerSample: buf.readUInt16LE(bodyStart + 14),
-      }
-    } else if (id === 'data') {
-      pcm = buf.slice(bodyStart, bodyEnd)
-    }
-    i += 8 + size + (size % 2)
-  }
-  if (!fmt) fmt = { channels: 1, sampleRate: 24000, bitsPerSample: 16 }
-  return { fmt, pcm }
-}
-
-/** Build a canonical 44-byte-header WAV from raw PCM. */
-function buildWav(pcm: Buffer, fmt: FmtInfo): Buffer {
-  const byteRate = (fmt.sampleRate * fmt.channels * fmt.bitsPerSample) / 8
-  const blockAlign = (fmt.channels * fmt.bitsPerSample) / 8
-  const header = Buffer.alloc(44)
-  header.write('RIFF', 0, 'latin1')
-  header.writeUInt32LE(36 + pcm.length, 4)
-  header.write('WAVE', 8, 'latin1')
-  header.write('fmt ', 12, 'latin1')
-  header.writeUInt32LE(16, 16)
-  header.writeUInt16LE(1, 20) // PCM
-  header.writeUInt16LE(fmt.channels, 22)
-  header.writeUInt32LE(fmt.sampleRate, 24)
-  header.writeUInt32LE(byteRate, 28)
-  header.writeUInt16LE(blockAlign, 32)
-  header.writeUInt16LE(fmt.bitsPerSample, 34)
-  header.write('data', 36, 'latin1')
-  header.writeUInt32LE(pcm.length, 40)
-  return Buffer.concat([header, pcm])
-}
-
-/**
- * One OpenAI-compatible /audio/speech call for a single chunk.
- * Accepts either raw audio/* bytes or a JSON envelope with base64 audio
- * (b64 / audio_b64 / data fields).
- */
-async function synthesizeCustomChunk(opts: {
-  baseURL: string
-  apiKey: string
-  model: string
-  chunk: string
-  voice: string
-  speed: number
-}): Promise<{ buffer: Buffer; contentType: string }> {
-  const url = `${opts.baseURL.replace(/\/$/, '')}/audio/speech`
-  const res = await fetch(url, {
-    method: 'POST',
+function audioResponse(audio: Buffer, mime: string, cache: 'hit' | 'miss'): NextResponse {
+  const res = new NextResponse(new Uint8Array(audio), {
+    status: 200,
     headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${opts.apiKey}`,
+      'Content-Type': mime,
+      'Cache-Control': 'no-cache',
+      'Content-Length': String(audio.length),
+      'X-Tts-Cache': cache,
     },
-    body: JSON.stringify({
-      model: opts.model || 'tts-1',
-      input: opts.chunk,
-      voice: opts.voice || 'alloy',
-      speed: opts.speed,
-      response_format: 'mp3',
-      stream: false,
-    }),
   })
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(`第三方 TTS 请求失败 (${res.status}): ${detail.slice(0, 200)}`)
-  }
-  const contentType = (res.headers.get('content-type') || '').toLowerCase()
-  if (contentType.startsWith('audio/')) {
-    return {
-      buffer: Buffer.from(new Uint8Array(await res.arrayBuffer())),
-      contentType,
-    }
-  }
-  // JSON envelope carrying base64 audio.
-  let payload: Record<string, unknown> = {}
-  try {
-    payload = (await res.json()) as Record<string, unknown>
-  } catch {
-    throw new Error('第三方 TTS 返回格式异常（既非 audio 也非 JSON）')
-  }
-  const b64 = [payload.b64, payload.audio_b64, payload.data].find(
-    (v) => typeof v === 'string' && v.length > 0
-  )
-  if (typeof b64 === 'string') {
-    return { buffer: Buffer.from(b64, 'base64'), contentType: 'audio/mpeg' }
-  }
-  throw new Error('第三方 TTS 返回 JSON 中缺少音频数据（b64/audio_b64/data）')
+  return res
 }
 
 export async function POST(req: NextRequest) {
@@ -209,19 +81,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '文本不能为空' }, { status: 400 })
     }
     const rawVoice: string =
-      typeof body?.voice === 'string' && body.voice.trim()
-        ? body.voice.trim()
-        : ''
+      typeof body?.voice === 'string' && body.voice.trim() ? body.voice.trim() : ''
     let speed: number =
-      typeof body?.speed === 'number' && Number.isFinite(body.speed)
-        ? body.speed
-        : 1.0
+      typeof body?.speed === 'number' && Number.isFinite(body.speed) ? body.speed : 1.0
     if (speed < 0.5) speed = 0.5
     if (speed > 2.0) speed = 2.0
+    const cardId: string =
+      typeof body?.cardId === 'string' ? body.cardId.slice(0, 64) : ''
+    const cardTitle: string =
+      typeof body?.cardTitle === 'string' ? body.cardTitle.slice(0, 120) : ''
 
     // Provider: request override > settings ttsProvider > 'zai'.
     const settings = await getTtsSettings()
-    const provider: TtsProvider = asProvider(body?.provider) ?? settings.provider
+    const provider: TtsProviderRaw = asProvider(body?.provider) ?? settings.provider
 
     if (provider === 'browser') {
       return NextResponse.json(
@@ -229,97 +101,80 @@ export async function POST(req: NextRequest) {
           error: 'browser_mode',
           message: '浏览器模式由前端 Web Speech API 合成，无需服务端',
         },
-        { status: 400 }
+        { status: 400 },
       )
     }
 
-    const chunks = splitTextIntoChunks(text, MAX_CHUNK)
-
-    if (provider === 'custom') {
-      if (!settings.baseURL || !settings.apiKey) {
-        return NextResponse.json(
-          { error: '请先在设置中配置第三方 TTS API' },
-          { status: 400 }
-        )
-      }
-      const voice = rawVoice || 'alloy'
-      const parts: Buffer[] = []
-      let upstreamType = ''
-      for (const chunk of chunks) {
-        const r = await synthesizeCustomChunk({
-          baseURL: settings.baseURL,
-          apiKey: settings.apiKey,
-          model: settings.model,
-          chunk,
-          voice,
-          speed,
-        })
-        if (!upstreamType) upstreamType = r.contentType
-        parts.push(r.buffer)
-      }
-      const audio = Buffer.concat(parts)
-      return new NextResponse(audio, {
-        status: 200,
-        headers: {
-          'Content-Type': upstreamType || 'audio/mpeg',
-          'Cache-Control': 'no-cache',
-          'Content-Length': String(audio.length),
-        },
-      })
-    }
-
-    // provider === 'zai' — built-in pipeline (audio/wav).
-    // The upstream occasionally rate-limits (429): retry each chunk a few
-    // times with a short backoff before giving up.
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-    const voice = rawVoice || 'tongtong'
-    const zai = await getZAI()
-    const pcms: Buffer[] = []
-    let fmt: FmtInfo | null = null
-
-    for (const chunk of chunks) {
-      let buf: Buffer | null = null
-      let lastErr: unknown = null
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const r = await zai.audio.tts.create({
-            input: chunk,
-            voice,
-            speed,
-            response_format: 'wav',
-            stream: false,
+    // ---- 缓存命中：相同内容（provider|voice|speed|text）直接复用 ----
+    const voice = provider === 'custom' ? rawVoice || 'alloy' : rawVoice || 'tongtong'
+    const hash = ttsCacheHash(provider, voice, speed, text)
+    try {
+      const cached = await db.ttsCache.findUnique({ where: { textHash: hash } })
+      if (cached && cached.data && cached.bytes > 0) {
+        // 后台更新命中计数（不阻塞响应；失败不影响播放）
+        void db.ttsCache
+          .update({
+            where: { id: cached.id },
+            data: { hits: { increment: 1 }, lastUsedAt: new Date() },
           })
-          buf = Buffer.from(new Uint8Array(await r.arrayBuffer()))
-          break
-        } catch (e) {
-          lastErr = e
-          const m = e instanceof Error ? e.message : String(e)
-          // Only retry on rate-limit / transient failures.
-          if (!/429|Too many|timeout|ECONN|502|503/i.test(m)) throw e
-          await sleep(800 * (attempt + 1))
+          .catch(() => {})
+        const audio = Buffer.from(cached.data, 'base64')
+        // 缓存里的书名信息为空时补齐归属（首次由别处/无卡片上下文生成）
+        if (cardId && !cached.cardId) {
+          void db.ttsCache
+            .update({ where: { id: cached.id }, data: { cardId, cardTitle } })
+            .catch(() => {})
         }
+        return audioResponse(audio, cached.mime || 'audio/wav', 'hit')
       }
-      if (!buf) {
-        throw lastErr instanceof Error
-          ? new Error(`语音合成繁忙，请稍后再试（${lastErr.message.slice(0, 80)}）`)
-          : new Error('语音合成繁忙，请稍后再试')
-      }
-      const parsed = parseWav(buf)
-      if (!fmt) fmt = parsed.fmt
-      pcms.push(parsed.pcm)
+    } catch {
+      // 缓存表异常（极小概率）→ 跳过缓存直接合成，绝不影响朗读本身
     }
 
-    const mergedPcm = Buffer.concat(pcms)
-    const wav = buildWav(mergedPcm, fmt ?? { channels: 1, sampleRate: 24000, bitsPerSample: 16 })
-
-    return new NextResponse(new Uint8Array(wav), {
-      status: 200,
-      headers: {
-        'Content-Type': 'audio/wav',
-        'Cache-Control': 'no-cache',
-        'Content-Length': String(wav.length),
+    // ---- 合成（zai / custom 管线见 lib/tts-engine）----
+    const { audio, mime } = await synthesize({
+      text,
+      voice,
+      speed,
+      settings: {
+        provider,
+        baseURL: settings.baseURL,
+        apiKey: settings.apiKey,
+        model: settings.model,
       },
     })
+
+    // ---- 写入缓存（失败只记录日志，不影响返回音频）----
+    try {
+      if (audio.length > 0 && audio.length <= MAX_CACHE_BYTES) {
+        await db.ttsCache.upsert({
+          where: { textHash: hash },
+          create: {
+            cardId,
+            cardTitle,
+            text,
+            textHash: hash,
+            provider,
+            voice,
+            speed,
+            mime,
+            data: audio.toString('base64'),
+            bytes: audio.length,
+          },
+          update: {
+            // 理论上不会走到（命中在上方返回）；防御并发写
+            data: audio.toString('base64'),
+            bytes: audio.length,
+            mime,
+            ...(cardId ? { cardId, cardTitle } : {}),
+          },
+        })
+      }
+    } catch (err: unknown) {
+      console.warn('[POST /api/tts] 缓存写入失败（不影响朗读）:', err)
+    }
+
+    return audioResponse(audio, mime, 'miss')
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error('[POST /api/tts] failed:', err)

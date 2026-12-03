@@ -38,6 +38,8 @@ import { BottomSheet } from '@/components/recitation/bottom-sheet'
 import { ThemePicker } from '@/components/recitation/more-sheet'
 import { VoiceSpeedBar, type QuickTtsPref } from '@/components/recitation/tts-player'
 import { AlgorithmConfigDialog } from '@/components/recitation/algorithm-config-dialog'
+import { TtsCacheManager } from '@/components/recitation/tts-cache-manager'
+import { ModelProbe } from '@/components/recitation/model-probe'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1439,6 +1441,17 @@ export function SettingsSheet({
                         className="h-10 rounded-xl"
                       />
                     </div>
+                    {/* 识别 TTS 模型与音色 + 合成测试（v2.10.0+） */}
+                    <ModelProbe
+                      kind="tts"
+                      provider={voiceDraft.ttsProvider}
+                      baseURL={voiceDraft.ttsBaseURL}
+                      apiKey={voiceDraft.ttsApiKey}
+                      model={voiceDraft.ttsModel}
+                      voice={voiceDraft.ttsVoice || undefined}
+                      onPickModel={(m) => setVoiceDraft((d) => ({ ...d, ttsModel: m }))}
+                      onPickVoice={(v) => setVoiceDraft((d) => ({ ...d, ttsVoice: v }))}
+                    />
                   </div>
                 )}
               </div>
@@ -1503,6 +1516,15 @@ export function SettingsSheet({
                         className="h-10 rounded-xl"
                       />
                     </div>
+                    {/* 识别 ASR 模型列表 + 连通性测试（v2.10.0+） */}
+                    <ModelProbe
+                      kind="asr"
+                      provider={voiceDraft.asrProvider}
+                      baseURL={voiceDraft.asrBaseURL}
+                      apiKey={voiceDraft.asrApiKey}
+                      model={voiceDraft.asrModel}
+                      onPickModel={(m) => setVoiceDraft((d) => ({ ...d, asrModel: m }))}
+                    />
                   </div>
                 )}
               </div>
@@ -1516,6 +1538,12 @@ export function SettingsSheet({
                 保存语音设置
               </Button>
             </div>
+          </section>
+
+          {/* ---------- TTS 朗读缓存（v2.10.0+）：清除全部/按书/按段 + 导出缓存 ---------- */}
+          <section>
+            <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">TTS 朗读缓存</p>
+            <TtsCacheManager />
           </section>
 
           {/* ---------- 各功能默认音色 ---------- */}
@@ -1601,6 +1629,30 @@ export function SettingsSheet({
                       className="h-10 rounded-xl"
                     />
                   </div>
+                  {/* 识别模型列表 + 测试调用（v2.10.0+） */}
+                  <ModelProbe
+                    kind="chat"
+                    provider={aiDraft.aiProvider}
+                    baseURL={aiDraft.aiBaseURL}
+                    apiKey={aiDraft.aiApiKey}
+                    model={aiDraft.aiModel}
+                    onPickModel={(m) => setAiDraft((d) => ({ ...d, aiModel: m }))}
+                    className="pt-0.5"
+                  />
+                </div>
+              )}
+
+              {aiDraft.aiProvider === 'zai' && (
+                <div className="mt-3">
+                  {/* 内置引擎：连通性测试（真实调用一次） */}
+                  <ModelProbe
+                    kind="chat"
+                    provider="zai"
+                    baseURL=""
+                    apiKey=""
+                    onPickModel={() => {}}
+                    className="pt-0"
+                  />
                 </div>
               )}
 

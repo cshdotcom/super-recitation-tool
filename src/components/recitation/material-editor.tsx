@@ -73,6 +73,7 @@ import {
   Download,
   FlipHorizontal,
   FlipVertical,
+  History,
   Paintbrush,
   Palette,
   RotateCcw,
@@ -125,6 +126,8 @@ import { MediaRefStrip, type MediaAction } from '@/components/recitation/media-r
 import { MediaDetailDialog } from '@/components/recitation/media-detail-dialog'
 import { MediaEditDialog } from '@/components/recitation/media-edit-dialog'
 import { AiMarkDialog, type AiMarkOptions } from '@/components/recitation/ai-mark-dialog'
+import { AiFormatDialog, type AiFormatResult } from '@/components/recitation/ai-format-dialog'
+import { FormatHistorySheet } from '@/components/recitation/format-history-sheet'
 import type { MediaRef } from '@/components/recitation/media-refs'
 
 // ---------- props 契约 ----------
@@ -1691,6 +1694,42 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
 
   // ---- AI 智能排版（整理混乱段落/标题/列表，原文逐字保留；可撤销）----
   const [aiFormatLoading, setAiFormatLoading] = React.useState(false)
+  // ---- 排版审批 / 排版历史（v2.10.0+） ----
+  const [formatApproveOpen, setFormatApproveOpen] = React.useState(false)
+  const [historySheetOpen, setHistorySheetOpen] = React.useState(false)
+
+  /** 落一条排版历史（fire-and-forget，失败只提示不阻断）。 */
+  const recordFormatHistory = React.useCallback(
+    (
+      before: string,
+      after: string,
+      source: string,
+      opts?: {
+        prompt?: string
+        blockIndex?: number
+        changes?: Array<{ from: string; reason: string; approved: boolean }>
+      },
+    ) => {
+      if (!card.id || before === after) return
+      void fetch('/api/format-history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cardId: card.id,
+          cardTitle: card.title ?? '',
+          blockIndex: opts?.blockIndex ?? -1,
+          before,
+          after,
+          source,
+          prompt: opts?.prompt ?? '',
+          changes: opts?.changes ?? [],
+        }),
+      }).catch(() => {
+        /* 历史落库失败不影响编辑 */
+      })
+    },
+    [card.id, card.title],
+  )
 
   /** 对单块 back 排版 */
   const runAiFormatBlock = async (index: number) => {
@@ -1712,6 +1751,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
       if (!res.ok || !data.content) throw new Error(data.error || '排版失败')
       const formatted = data.content
       commit((prev) => prev.map((b, i) => (i === index ? { ...b, back: formatted } : b)))
+      recordFormatHistory(content, formatted, 'ai', { blockIndex: index })
       toast.success('AI 排版完成，可撤销', { id: tid })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'AI 排版失败', { id: tid })
@@ -1731,7 +1771,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     const tid = toast.loading(`AI 排版 ${idxs.length} 块…`)
     try {
       let done = 0
-      const updates = new Map<number, string>()
+      const updates = new Map<number, { before: string; after: string }>()
       for (const i of idxs) {
         const content = (blocksRef.current[i]?.back || '').trim()
         if (!content) continue
@@ -1742,10 +1782,16 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
           body: JSON.stringify({ content }),
         })
         const data = (await res.json().catch(() => ({}))) as { content?: string }
-        if (res.ok && data.content) updates.set(i, data.content)
+        if (res.ok && data.content) updates.set(i, { before: content, after: data.content })
       }
       if (updates.size === 0) throw new Error('全部排版失败')
-      commit((prev) => prev.map((b, i) => (updates.has(i) ? { ...b, back: updates.get(i)! } : b)))
+      commit((prev) =>
+        prev.map((b, i) => {
+          const u = updates.get(i)
+          return u ? { ...b, back: u.after } : b
+        }),
+      )
+      for (const [i, u] of updates) recordFormatHistory(u.before, u.after, 'ai', { blockIndex: i })
       toast.success(`已排版 ${updates.size} 块，可撤销`, { id: tid })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'AI 排版失败', { id: tid })
@@ -1781,12 +1827,39 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
         }
         return next
       })
+      recordFormatHistory(all.slice(0, 8000), data.content, 'ai')
       toast.success('AI 全文排版完成，可撤销', { id: tid })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'AI 排版失败', { id: tid })
     } finally {
       setAiFormatLoading(false)
     }
+  }
+
+  /** 排版审批流应用（AiFormatDialog onApply）：重新分块 + 落历史（含审批明细/需求）。 */
+  const handleApproveFormatApply = (result: AiFormatResult) => {
+    const all = blocksRef.current.map((b) => (b.back || '').trim()).filter(Boolean).join('\n\n')
+    const parts = result.text.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean)
+    if (parts.length === 0) {
+      toast.warning('应用结果为空')
+      return
+    }
+    commit((prev) => {
+      const next: MaterialBlock[] = parts.map((p) => ({ front: '', back: p, hidden: false }))
+      for (let i = 0; i < prev.length && i < next.length; i++) {
+        if (prev[i].front) next[i].front = prev[i].front
+      }
+      return next
+    })
+    recordFormatHistory(all.slice(0, 8000), result.text, result.prompt ? 'ai-refine' : 'ai-approve', {
+      prompt: result.prompt,
+      changes: result.changes.map((c) => ({ from: c.from, reason: c.reason, approved: c.approved })),
+    })
+    toast.success(
+      result.changes.some((c) => c.approved)
+        ? `已应用排版并删除 ${result.changes.filter((c) => c.approved).length} 处无关内容`
+        : '已应用排版（未删除任何内容）',
+    )
   }
 
   // 裁剪后插入
@@ -1843,6 +1916,23 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
       back: b.back ?? '',
       ...(b.hidden === true ? { hidden: true } : {}),
     }))
+    // 手动保存也进排版历史（时间轴完整：AI / 审批 / 手动 / 回退全部可追溯）
+    if (initialSnapRef.current) {
+      const beforeText = JSON.parse(initialSnapRef.current.blocks as string) as Array<
+        [string, string, boolean]
+      >
+      const beforeMerged = beforeText
+        .map(([f, b2]) => [f, b2].filter((x) => x && x.trim()).join('\n'))
+        .filter((x) => x.trim())
+        .join('\n\n')
+      const afterMerged = finalBlocks
+        .map((b) => [b.front ?? '', b.back ?? ''].filter((x) => x && x.trim()).join('\n'))
+        .filter((x) => x.trim())
+        .join('\n\n')
+      if (beforeMerged !== afterMerged) {
+        recordFormatHistory(beforeMerged, afterMerged, 'manual')
+      }
+    }
     const t = title.trim()
     if (onTitleChange && t && t !== (card.title ?? '')) onTitleChange(t)
     onSave(finalBlocks)
@@ -2648,6 +2738,40 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
                 <span className="text-[11px] leading-none">AI排版</span>
               </button>
 
+              {/* AI 排版审批（v2.10.0+）：AI 去噪需逐条审批 + 自定义需求再修改 */}
+              <button
+                type="button"
+                aria-label="AI 排版审批（去除无关内容需审批，可自定义需求再修改）"
+                onClick={() => {
+                  const all = blocksRef.current
+                    .map((b) => (b.back || '').trim())
+                    .filter(Boolean)
+                    .join('\n\n')
+                  if (all.trim().length < 20) {
+                    toast.warning('内容太少，无需排版')
+                    return
+                  }
+                  setFormatApproveOpen(true)
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                className={TOOLBAR_BTN}
+              >
+                <ListChecks className="size-5 text-emerald-600" strokeWidth={1.75} aria-hidden />
+                <span className="text-[11px] leading-none">排版审批</span>
+              </button>
+
+              {/* 排版历史（v2.10.0+）：完整时间轴 / 搜索 / 详情 diff / 一键回退 */}
+              <button
+                type="button"
+                aria-label="排版历史（时间轴，可回退）"
+                onClick={() => setHistorySheetOpen(true)}
+                onMouseDown={(e) => e.preventDefault()}
+                className={TOOLBAR_BTN}
+              >
+                <History className="size-5" strokeWidth={1.75} aria-hidden />
+                <span className="text-[11px] leading-none">历史</span>
+              </button>
+
               {/* 复制 / 导出 */}
               <Popover>
                 <PopoverTrigger asChild>
@@ -3159,6 +3283,37 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
         loading={aiMarking}
         onConfirm={(o) => void runAiMark(o)}
         onSkip={() => setAiMarkOpen(false)}
+      />
+
+      {/* AI 排版审批（v2.10.0+）：去噪勾选审批 + 自定义需求再修改 */}
+      <AiFormatDialog
+        open={formatApproveOpen}
+        onOpenChange={setFormatApproveOpen}
+        cardTitle={card.title ?? ''}
+        initialText={
+          blocksRef.current
+            .map((b) => (b.back || '').trim())
+            .filter(Boolean)
+            .join('\n\n')
+            .slice(0, 8000)
+        }
+        onApply={handleApproveFormatApply}
+      />
+
+      {/* 排版历史（v2.10.0+）：时间轴 / 搜索 / 详情 / 回退（含 AI 修改全部记录） */}
+      <FormatHistorySheet
+        open={historySheetOpen}
+        onOpenChange={setHistorySheetOpen}
+        cardId={card.id}
+        onReverted={(revBlocks) => {
+          const normalized: MaterialBlock[] = revBlocks.map((b) => ({
+            front: b.front ?? '',
+            back: b.back ?? '',
+            ...(b.hidden ? { hidden: true } : {}),
+          }))
+          commit(() => normalized)
+          toast.info('已回退并载入当前内容，点「完成」保存到卡片')
+        }}
       />
       {/* 插入图片链接弹窗（询问是否保存图片到服务器） */}
       <Dialog open={imgUrlOpen} onOpenChange={(v) => { setImgUrlOpen(v); if (!v) setImgUrlValue('') }}>

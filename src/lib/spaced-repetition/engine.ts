@@ -127,14 +127,13 @@ function computeFsrs(input: FullComputeInput): ComputeResult {
 
   // ---- review 状态 ----
   if (grade === 'again') {
-    // 遗忘：S 下降后保留约 lapseSRetention（此前误乘 w[11] 造成双重惩罚，
-    // 实际保留 0.3×0.5=0.15，遗忘一次几乎清零 —— 不符合记忆规律，已修正）
-    sNew = Math.max(c.lapseMinS, m.s * c.lapseSRetention)
+    // 遗忘：S 大幅下降，进入重学
+    sNew = Math.max(c.lapseMinS, m.s * c.lapseSRetention * w[11])
     newState = 'relearn'
     step = 0
     lapses += 1
     reps = 0
-    log.push({ step: '遗忘', detail: `S: ${m.s.toFixed(2)} → ${sNew.toFixed(2)} (保留=${c.lapseSRetention})`, value: sNew })
+    log.push({ step: '遗忘', detail: `S: ${m.s.toFixed(2)} → ${sNew.toFixed(2)} (保留=${c.lapseSRetention}×${w[11]})`, value: sNew })
     // 重学第一步的分钟间隔
     const rSteps = c.relearnSteps.length > 0 ? c.relearnSteps : [10]
     const intervalDays = rSteps[0] / 1440
@@ -169,9 +168,7 @@ function intervalFromS(s: number, c: AlgorithmConfig): number {
   let iv = clamp(raw, c.minInterval, c.maxInterval)
   if (c.fuzz && iv > 2) {
     const f = c.w[15] ?? 0.15
-    // 伪随机（确定性，便于预览一致）。种子混入 S：否则同间隔的所有卡片
-    // 拿到完全相同的抖动，批量复习时仍会在同一天扎堆到期。
-    const jitter = (Math.sin(iv * 12.9898 + s * 78.233) * 0.5 + 0.5) * f
+    const jitter = (Math.sin(iv * 12.9898) * 0.5 + 0.5) * f // 伪随机（确定性，便于预览一致）
     iv = clamp(iv + jitter - f / 2, c.minInterval, c.maxInterval)
   }
   return iv

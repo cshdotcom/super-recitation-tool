@@ -552,7 +552,7 @@ export async function autoFormatText(
     '2. 并列的内容整理为 - 无序列表（一项一行）；原文自带序号（如「一、」「1.」「①」）时，序号文字按原样保留在条目里，不要再叠加 - 等多余的项目符号，避免出现「- 1. …」这类冗余双重符号。',
     '3. 合理分段：一段只讲一件事，段落之间用空行分隔。',
     '4. 最高规则：逐字保留原文每一个字符。绝对禁止增、删、改原文的任何字符；绝对禁止翻译、总结、缩写、扩写、同义替换；绝对禁止纠正错别字与标点；只允许添加 Markdown 结构符号（#、-）、换行与空行。',
-    '5. 原文已有的 Markdown 语法（表格、公式、图片、围栏代码块）必须原样保留，不要嵌套破坏，也不要重新包裹。',
+    '5. 原文已有的 Markdown 语法（表格、公式、图片、围栏代码块）必须原样保留，不要嵌套破坏，也不要重新包裹。特别注意：```svg、```html、```mermaid 围栏代码块必须整块逐字原样保留（围栏标记、语言标注、内部代码一字不改，SVG 不得被改写为 html 或拆散）。',
     '6. 输出中的富媒体引用（如 ![图片](url)、[[audio:...]]）必须保持完整一行，绝不拆断、绝不改动其中的链接与语法。',
     '7. 输出前自检：把你的输出与原文逐字对照一遍，确认没有遗漏段落、没有改动任何内容字符、没有新增任何原文没有的内容文字；发现差异必须修正后再输出。',
     '只输出整理后的全文本身：不要任何解释、前后缀文字，不要用代码围栏（```）包裹。',
@@ -577,5 +577,70 @@ export async function autoFormatText(
 
   const out = (reply || '').trim()
   if (!out) throw new Error('AI 排版返回为空，请重试')
+  return out
+}
+
+/**
+ * AI 识别「与内容无关的片段」（v2.10.0+ 排版审批流第一步）。
+ * 识别目标：拍照识别混入的页码 / 页眉页脚 / 水印文字 / 广告 / 推广语 /
+ * 二维码提示语 / OCR 乱码符号 / 重复的目录行 / 与正文无关的模板文字。
+ * 返回候选片段列表 [{ from, to, reason }] —— 全部必须是原文中逐字存在的
+ * 子串（服务端逐条 indexOf 校验，不存在的直接丢弃，保证绝不误删不存在的东西）。
+ * 只做「识别」，不做删除 —— 删哪些由用户审批勾选决定。
+ */
+export async function stripIrrelevantCandidates(
+  content: string,
+  config?: AIConfig,
+): Promise<Array<{ from: string; to: number; reason: string }>> {
+  const text = (content || '').slice(0, AUTO_FORMAT_MAX_CHARS)
+
+  const sys = [
+    '你是文本清洁专家。用户给你一段背诵材料的文本（可能来自拍照识别或复制粘贴），其中可能混入了与背诵内容无关的噪声片段。',
+    '请逐段检查，找出所有与正文内容无关的噪声片段，例如：',
+    '- 页码 / 页眉 / 页脚 / 章节导航行',
+    '- OCR 识别混入的乱码、重复杂讯、无意义符号串',
+    '- 广告 / 推广语 / 二维码提示 / 关注提示 / 水印文字',
+    '- 与主题完全无关的模板文字（如免责声明、版权页残留）',
+    '严格规则：',
+    '1. 每个候选片段必须是原文中逐字连续存在的子串（会被程序 indexOf 精确校验，改一个字都不行）。',
+    '2. 宁缺毋滥：拿不准的不要列；正文内容、标题、序号、公式、表格一律不算噪声。',
+    '3. 围栏代码块（```svg / ```html / ```mermaid 等）、表格、公式、图片引用是正文内容，绝对不算噪声，绝不能列为候选。',
+    '4. 片段尽量短而准（只包住噪声本身，不要把前后正文带进去）。',
+    '5. 与内容无关且重复出现的同类行（如每一页的页码）逐一列出。',
+    '只输出 JSON 数组（不要任何解释、不要围栏）：[{ "from": "噪声片段原文", "to": 1, "reason": "页码" }, …]。没有噪声时输出 []。',
+  ].join('\n')
+
+  const reply = await chatComplete(
+    [
+      { role: 'system', content: sys },
+      { role: 'user', content: `【待检查文本】\n${text}` },
+    ],
+    config,
+  )
+
+  // 解析 JSON（宽容：剥围栏、找第一个 [ 到最后一个 ]）
+  const raw = (reply || '').trim()
+  const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
+  const start = cleaned.indexOf('[')
+  const end = cleaned.lastIndexOf(']')
+  if (start < 0 || end <= start) return []
+  let arr: unknown = null
+  try {
+    arr = JSON.parse(cleaned.slice(start, end + 1))
+  } catch {
+    return []
+  }
+  if (!Array.isArray(arr)) return []
+  const out: Array<{ from: string; to: number; reason: string }> = []
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue
+    const ri = item as Record<string, unknown>
+    const from = typeof ri.from === 'string' ? ri.from : ''
+    if (!from.trim() || from.length > 300) continue
+    // 逐字校验：片段必须真实存在于原文（防 AI 杜撰 → 误删正文）
+    if (!text.includes(from)) continue
+    const reason = typeof ri.reason === 'string' ? ri.reason.slice(0, 120) : '无关内容'
+    out.push({ from, to: 1, reason })
+  }
   return out
 }

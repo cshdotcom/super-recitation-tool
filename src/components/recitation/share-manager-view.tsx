@@ -26,6 +26,7 @@ import {
   SquareArrowOutUpRight,
   SquareCheckBig,
   Trash2,
+  Volume2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -60,12 +61,13 @@ import {
 } from '@/components/recitation/search-overlay'
 import { SharedConversationView } from '@/components/recitation/shared-conversation-view'
 import { SharedPaperView } from '@/components/recitation/shared-paper-view'
+import { SharedTtsView } from '@/components/recitation/shared-tts-view'
 
-/** 分享行（GET /api/shares；kind 含 paper，paperId 为源试卷 id，仅试卷分享有值） */
+/** 分享行（GET /api/shares；kind 含 paper / tts，paperId 为源试卷 id，仅试卷分享有值） */
 interface ShareRow {
   id: string
   token: string
-  kind: 'card' | 'conversation' | 'paper'
+  kind: 'card' | 'conversation' | 'paper' | 'tts'
   cardId: string
   refId: string
   title: string
@@ -74,13 +76,14 @@ interface ShareRow {
   createdAt: string
 }
 
-type ShareTab = 'all' | 'card' | 'conversation' | 'paper'
+type ShareTab = 'all' | 'card' | 'conversation' | 'paper' | 'tts'
 
 const TABS: readonly { key: ShareTab; label: string; icon: typeof BookOpen }[] = [
   { key: 'all', label: '全部', icon: Link2 },
   { key: 'card', label: '书籍内容', icon: BookOpen },
   { key: 'conversation', label: 'AI 对话', icon: MessageSquare },
   { key: 'paper', label: '试卷', icon: FileText },
+  { key: 'tts', label: '朗读', icon: Volume2 },
 ]
 
 const EMPTY_HINT: Record<ShareTab, { title: string; hint: string }> = {
@@ -100,6 +103,10 @@ const EMPTY_HINT: Record<ShareTab, { title: string; hint: string }> = {
     title: '还没有分享过试卷',
     hint: '在试卷夹的试卷菜单里点「分享」创建链接',
   },
+  tts: {
+    title: '还没有分享过朗读',
+    hint: '在朗读播放器里勾选朗读块，点「分享」创建链接',
+  },
 }
 
 const KIND_BADGE: Record<ShareRow['kind'], { label: string; className: string }> = {
@@ -115,11 +122,15 @@ const KIND_BADGE: Record<ShareRow['kind'], { label: string; className: string }>
     label: '试卷',
     className: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
   },
+  tts: {
+    label: '朗读',
+    className: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  },
 }
 
-/** 分享链接：试卷分享走 /s/<token>，卡片/对话走 /share/<token> */
+/** 分享链接：试卷 / 朗读分享走 /s/<token>，卡片/对话走 /share/<token> */
 function shareUrl(kind: string, token: string): string {
-  return kind === 'paper'
+  return kind === 'paper' || kind === 'tts'
     ? `${window.location.origin}/s/${token}`
     : `${window.location.origin}/share/${token}`
 }
@@ -513,7 +524,7 @@ export function ShareManagerView({ onBack }: { onBack: () => void }) {
                         </span>
                       </div>
                       <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {s.kind === 'paper' ? '/s/' : '/share/'}
+                        {s.kind === 'paper' || s.kind === 'tts' ? '/s/' : '/share/'}
                         {s.token.slice(0, 10)}… · 创建于{' '}
                         {new Date(s.createdAt).toLocaleDateString('zh-CN')}
                       </p>
@@ -625,6 +636,8 @@ export function ShareManagerView({ onBack }: { onBack: () => void }) {
             {previewRow &&
               (previewRow.kind === 'paper' ? (
                 <SharedPaperView token={previewRow.token} embedded />
+              ) : previewRow.kind === 'tts' ? (
+                <SharedTtsView token={previewRow.token} embedded />
               ) : (
                 <SharedConversationView token={previewRow.token} embedded />
               ))}

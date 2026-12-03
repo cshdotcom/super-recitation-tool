@@ -14,6 +14,7 @@ import { AlertCircle, ArrowLeft, Eye, EyeOff, FileText, Printer } from 'lucide-r
 import { cn } from '@/lib/utils'
 import RichContent from '@/components/recitation/rich-content'
 import { SharedConversationView } from '@/components/recitation/shared-conversation-view'
+import { SharedTtsView } from '@/components/recitation/shared-tts-view'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -95,6 +96,7 @@ type ViewState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'paper'; paper: SharedPaper; expiresAt: string | null }
+  | { status: 'tts' }
   | { status: 'other' }
 
 export function SharedPaperView({ token, onExit, embedded = false }: SharedPaperViewProps) {
@@ -114,10 +116,15 @@ export function SharedPaperView({ token, onExit, embedded = false }: SharedPaper
             items?: unknown
             createdAt?: unknown
           }
+          tts?: { items?: unknown }
           share?: { expiresAt?: unknown } | null
           error?: string
         }
         if (!res.ok) throw new Error(data.error || '分享链接不存在或已失效')
+        // TTS 朗读分享（kind='tts'，v2.10.0+）→ 委托 SharedTtsView 渲染音频列表
+        if (data.tts && typeof data.tts === 'object' && Array.isArray(data.tts.items)) {
+          return 'tts' as const
+        }
         if (data.paper && typeof data.paper === 'object') {
           return {
             paper: {
@@ -138,6 +145,7 @@ export function SharedPaperView({ token, onExit, embedded = false }: SharedPaper
       .then((data) => {
         if (!alive) return
         if (data === 'other') setState({ status: 'other' })
+        else if (data === 'tts') setState({ status: 'tts' })
         else setState({ status: 'paper', paper: data.paper, expiresAt: data.expiresAt })
       })
       .catch((err) => {
@@ -156,6 +164,11 @@ export function SharedPaperView({ token, onExit, embedded = false }: SharedPaper
   // ---------- 非试卷分享（卡片/对话）→ 委托 SharedConversationView 自检测渲染 ----------
   if (state.status === 'other') {
     return <SharedConversationView token={token} onExit={onExit ?? (() => {})} embedded={embedded} />
+  }
+
+  // ---------- TTS 朗读分享 → 委托 SharedTtsView（逐块音频播放器） ----------
+  if (state.status === 'tts') {
+    return <SharedTtsView token={token} embedded={embedded} />
   }
 
   // ---------- 加载 / 错误 ----------

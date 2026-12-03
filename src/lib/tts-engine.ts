@@ -1,0 +1,256 @@
+// tts-engine — 服务端 TTS 合成引擎（v2.10.0+）。
+// 从 /api/tts 抽出的共享合成管线，供三处复用：
+//   • POST /api/tts          朗读（带 TtsCache 缓存命中）
+//   • POST /api/tts/export   导出一块/多块/多本书（ZIP，按区块分区）
+//   • POST /api/shares       朗读分享（音频转存 Upload 公开可播）
+// 引擎本身不做鉴权与缓存 —— 只负责「文本 → 音频 Buffer」。
+import { getZAI } from '@/lib/zai'
+
+export const MAX_CHUNK = 900
+
+export type TtsProvider = 'zai' | 'custom' | 'browser'
+
+export interface TtsEngineSettings {
+  provider: TtsProvider
+  baseURL: string
+  apiKey: string
+  model: string
+}
+
+interface FmtInfo {
+  channels: number
+  sampleRate: number
+  bitsPerSample: number
+}
+
+/** Split text into chunks no longer than maxLen, breaking on sentence boundaries. */
+export function splitTextIntoChunks(text: string, maxLen = MAX_CHUNK): string[] {
+  if (text.length <= maxLen) return [text]
+  const chunks: string[] = []
+  const parts = text.match(/[^。！？!?.\n]*[。！？!?.\n]?/g) || [text]
+  let buf = ''
+  for (const p of parts) {
+    if (!p) continue
+    if (p.length > maxLen) {
+      if (buf) {
+        chunks.push(buf)
+        buf = ''
+      }
+      for (let i = 0; i < p.length; i += maxLen) {
+        chunks.push(p.slice(i, i + maxLen))
+      }
+      continue
+    }
+    if ((buf + p).length > maxLen) {
+      if (buf) chunks.push(buf)
+      buf = p
+    } else {
+      buf += p
+    }
+  }
+  if (buf) chunks.push(buf)
+  return chunks.filter((c) => c.length > 0)
+}
+
+/** Walk the RIFF chunks of a WAV buffer, returning the fmt info and the PCM data. */
+function parseWav(buf: Buffer): { fmt: FmtInfo; pcm: Buffer } {
+  let fmt: FmtInfo | null = null
+  let pcm = Buffer.alloc(0)
+  let i = 12 // skip "RIFF" + size + "WAVE"
+  while (i + 8 <= buf.length) {
+    const id = buf.slice(i, i + 4).toString('latin1')
+    const size = buf.readUInt32LE(i + 4)
+    const bodyStart = i + 8
+    const bodyEnd = Math.min(bodyStart + size, buf.length)
+    if (id === 'fmt ') {
+      fmt = {
+        channels: buf.readUInt16LE(bodyStart + 2),
+        sampleRate: buf.readUInt32LE(bodyStart + 4),
+        bitsPerSample: buf.readUInt16LE(bodyStart + 14),
+      }
+    } else if (id === 'data') {
+      pcm = buf.slice(bodyStart, bodyEnd)
+    }
+    i += 8 + size + (size % 2)
+  }
+  if (!fmt) fmt = { channels: 1, sampleRate: 24000, bitsPerSample: 16 }
+  return { fmt, pcm }
+}
+
+/** Build a canonical 44-byte-header WAV from raw PCM. */
+function buildWav(pcm: Buffer, fmt: FmtInfo): Buffer {
+  const byteRate = (fmt.sampleRate * fmt.channels * fmt.bitsPerSample) / 8
+  const blockAlign = (fmt.channels * fmt.bitsPerSample) / 8
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0, 'latin1')
+  header.writeUInt32LE(36 + pcm.length, 4)
+  header.write('WAVE', 8, 'latin1')
+  header.write('fmt ', 12, 'latin1')
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20) // PCM
+  header.writeUInt16LE(fmt.channels, 22)
+  header.writeUInt32LE(fmt.sampleRate, 24)
+  header.writeUInt32LE(byteRate, 28)
+  header.writeUInt16LE(blockAlign, 32)
+  header.writeUInt16LE(fmt.bitsPerSample, 34)
+  header.write('data', 36, 'latin1')
+  header.writeUInt32LE(pcm.length, 40)
+  return Buffer.concat([header, pcm])
+}
+
+/**
+ * One OpenAI-compatible /audio/speech call for a single chunk.
+ * Accepts either raw audio/* bytes or a JSON envelope with base64 audio
+ * (b64 / audio_b64 / data fields).
+ */
+async function synthesizeCustomChunk(opts: {
+  baseURL: string
+  apiKey: string
+  model: string
+  chunk: string
+  voice: string
+  speed: number
+}): Promise<{ buffer: Buffer; contentType: string }> {
+  const url = `${opts.baseURL.replace(/\/$/, '')}/audio/speech`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${opts.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: opts.model || 'tts-1',
+      input: opts.chunk,
+      voice: opts.voice || 'alloy',
+      speed: opts.speed,
+      response_format: 'mp3',
+      stream: false,
+    }),
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new Error(`第三方 TTS 请求失败 (${res.status}): ${detail.slice(0, 200)}`)
+  }
+  const contentType = (res.headers.get('content-type') || '').toLowerCase()
+  if (contentType.startsWith('audio/')) {
+    return {
+      buffer: Buffer.from(new Uint8Array(await res.arrayBuffer())),
+      contentType,
+    }
+  }
+  // JSON envelope carrying base64 audio.
+  let payload: Record<string, unknown> = {}
+  try {
+    payload = (await res.json()) as Record<string, unknown>
+  } catch {
+    throw new Error('第三方 TTS 返回格式异常（既非 audio 也非 JSON）')
+  }
+  const b64 = [payload.b64, payload.audio_b64, payload.data].find(
+    (v) => typeof v === 'string' && v.length > 0,
+  )
+  if (typeof b64 === 'string') {
+    return { buffer: Buffer.from(b64, 'base64'), contentType: 'audio/mpeg' }
+  }
+  throw new Error('第三方 TTS 返回 JSON 中缺少音频数据（b64/audio_b64/data）')
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * 合成一段文本为音频（统一入口）。
+ * zai → 44 字节头标准 WAV；custom → 上游 content-type（通常 mp3）。
+ * browser 模式抛错（客户端 Web Speech，不经服务端）。
+ */
+export async function synthesize(opts: {
+  text: string
+  voice: string
+  speed: number
+  settings: TtsEngineSettings
+}): Promise<{ audio: Buffer; mime: string }> {
+  const { text, voice, speed, settings } = opts
+  const chunks = splitTextIntoChunks(text, MAX_CHUNK)
+
+  if (settings.provider === 'custom') {
+    if (!settings.baseURL || !settings.apiKey) {
+      throw new Error('请先在设置中配置第三方 TTS API')
+    }
+    const v = voice || 'alloy'
+    const parts: Buffer[] = []
+    let upstreamType = ''
+    for (const chunk of chunks) {
+      const r = await synthesizeCustomChunk({
+        baseURL: settings.baseURL,
+        apiKey: settings.apiKey,
+        model: settings.model,
+        chunk,
+        voice: v,
+        speed,
+      })
+      if (!upstreamType) upstreamType = r.contentType
+      parts.push(r.buffer)
+    }
+    const audio = Buffer.concat(parts)
+    return { audio, mime: upstreamType || 'audio/mpeg' }
+  }
+
+  if (settings.provider === 'browser') {
+    throw new Error('browser_mode')
+  }
+
+  // provider === 'zai' — built-in pipeline (audio/wav).
+  const zai = await getZAI()
+  const pcms: Buffer[] = []
+  let fmt: FmtInfo | null = null
+
+  for (const chunk of chunks) {
+    let buf: Buffer | null = null
+    let lastErr: unknown = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await zai.audio.tts.create({
+          input: chunk,
+          voice: voice || 'tongtong',
+          speed,
+          response_format: 'wav',
+          stream: false,
+        })
+        buf = Buffer.from(new Uint8Array(await r.arrayBuffer()))
+        break
+      } catch (e) {
+        lastErr = e
+        const m = e instanceof Error ? e.message : String(e)
+        // Only retry on rate-limit / transient failures.
+        if (!/429|Too many|timeout|ECONN|502|503/i.test(m)) throw e
+        await sleep(800 * (attempt + 1))
+      }
+    }
+    if (!buf) {
+      throw lastErr instanceof Error
+        ? new Error(`语音合成繁忙，请稍后再试（${lastErr.message.slice(0, 80)}）`)
+        : new Error('语音合成繁忙，请稍后再试')
+    }
+    const parsed = parseWav(buf)
+    if (!fmt) fmt = parsed.fmt
+    pcms.push(parsed.pcm)
+  }
+
+  const mergedPcm = Buffer.concat(pcms)
+  const wav = buildWav(
+    mergedPcm,
+    fmt ?? { channels: 1, sampleRate: 24000, bitsPerSample: 16 },
+  )
+  return { audio: wav, mime: 'audio/wav' }
+}
+
+/** 缓存键：sha256(provider|voice|speed|text) — 内容相同即命中。 */
+export function ttsCacheHash(
+  provider: string,
+  voice: string,
+  speed: number,
+  text: string,
+): string {
+  const { createHash } = require('node:crypto') as typeof import('node:crypto')
+  return createHash('sha256')
+    .update(`${provider}|${voice}|${speed.toFixed(2)}|${text}`)
+    .digest('hex')
+}

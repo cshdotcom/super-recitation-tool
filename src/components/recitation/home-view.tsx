@@ -734,7 +734,7 @@ export function HomeView({
                 <p className="truncate text-base font-bold">{account.username}</p>
                 <p className="truncate text-xs text-muted-foreground">ID：{account.id.slice(0, 14)}</p>
               </div>
-              <Button variant="ghost" size="icon" aria-label="查看账号" onClick={() => { setDrawerOpen(false); onOpenAccount() }}>
+              <Button variant="ghost" size="icon" aria-label="个人中心" onClick={() => { setDrawerOpen(false); onOpenAccount() }}>
                 <User className="size-5 text-muted-foreground" strokeWidth={1.75} />
               </Button>
               <Button variant="ghost" size="icon" aria-label="设置" onClick={() => { setDrawerOpen(false); onOpenSettings() }}>

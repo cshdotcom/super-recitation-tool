@@ -74,7 +74,7 @@ import {
 import { ConversationShareDialog } from '@/components/recitation/conversation-share-dialog'
 import { ConversationExportDialog } from '@/components/recitation/conversation-export-dialog'
 import { ImageViewer } from '@/components/recitation/image-viewer'
-import { messagesToMarkdown, type ExportMessage } from '@/lib/conversation-export'
+import { exportMessages, messagesToMarkdown, safeFileName, type ExportMessage } from '@/lib/conversation-export'
 import { FOLLOWUP_THINKING_KEY } from '@/components/recitation/followup-popover'
 
 import { cn } from '@/lib/utils'
@@ -570,7 +570,7 @@ interface MessageMenuState {
   left: number
 }
 
-type MessageMenuKey = 'speak' | 'copy' | 'followup' | 'select' | 'delete'
+type MessageMenuKey = 'speak' | 'copy' | 'export' | 'followup' | 'select' | 'delete'
 
 interface SelectionToolbarProps {
   /** 消息滚动容器：选区/长按目标必须位于其中才弹菜单。 */
@@ -1000,6 +1000,11 @@ function SelectionToolbar({
           ),
         },
         { key: 'copy', label: '复制', icon: <Copy className="size-4" strokeWidth={1.75} /> },
+        {
+          key: 'export',
+          label: '导出本条',
+          icon: <Download className="size-4" strokeWidth={1.75} />,
+        },
         {
           key: 'followup',
           label: '引用追问',
@@ -2134,7 +2139,7 @@ export function ChatTool({
 
   /** 长按/右键消息菜单动作分发（与选择菜单功能对齐）。 */
   const handleMessageMenuAction = (
-    key: 'speak' | 'copy' | 'followup' | 'select' | 'delete',
+    key: 'speak' | 'copy' | 'export' | 'followup' | 'select' | 'delete',
     msg: SelectionMessageInfo,
   ) => {
     const target = messages[msg.index]
@@ -2145,6 +2150,25 @@ export function ChatTool({
         break
       case 'copy':
         if (same) void copyReply(same)
+        break
+      case 'export':
+        // 导出本条（v2.10.0+）：单条消息直接下载 .md 文件（含图片 dataURL），
+        // 不进编辑器/不进剪贴板，永不溢出。
+        if (same) {
+          void exportMessages(
+            [
+              {
+                id: same.id,
+                role: same.role,
+                content: same.content,
+                ...(same.images && same.images.length > 0 ? { images: same.images } : {}),
+                ...(same.createdAt ? { createdAt: same.createdAt } : {}),
+              },
+            ],
+            { format: 'md', includeImages: true, includeMeta: true },
+            safeFileName(`${convMeta?.title || 'AI对话'}-第${msg.index + 1}条`),
+          )
+        }
         break
       case 'followup': {
         const quote = msg.content.replace(/\s+/g, ' ').trim().slice(0, 120)

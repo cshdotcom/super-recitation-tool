@@ -6,12 +6,15 @@ import {
   AlarmClock,
   AudioLines,
   AudioWaveform,
+  CheckCheck,
   ChevronDown,
   ChevronUp,
+  Download,
   FastForward,
   Gauge,
   Languages,
   List,
+  ListChecks,
   Loader2,
   Pause,
   Pencil,
@@ -20,6 +23,8 @@ import {
   Repeat,
   Repeat1,
   Rewind,
+  Search,
+  Share2,
   Square,
   Star,
   Trash2,
@@ -37,6 +42,7 @@ import { getState, putState } from '@/lib/server-state'
 import { getPlayback, hasMiniFab, reportProgress } from '@/lib/playback'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -253,9 +259,28 @@ function PinyinLine({ text }: { text: string }) {
   return null
 }
 
+/** 触发浏览器下载二进制 blob（TTS 导出：wav/mp3/zip）。 */
+function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 8000)
+}
+
+/** 文件名安全化（导出用）。 */
+function safeExportName(t: string, fallback = '朗读'): string {
+  const s = (t || fallback).replace(/[\\/:*?"<>|\n\r\t]/g, '_').trim()
+  return s.slice(0, 40) || fallback
+}
+
 /**
  * 句子卡片：左上 ☆ 收藏为难块、右上「纠错」、正文可点击播放；
  * 播放中的句子 primary 浅底高亮 + 右侧圆形播放/暂停小按钮。
+ * 选择模式下左上显示勾选框（勾选要导出/分享的朗读块）。
  */
 function SentenceCard({
   sentence,
@@ -264,6 +289,9 @@ function SentenceCard({
   playing,
   favorite,
   pinyinOn,
+  selectable,
+  selected,
+  onToggleSelect,
   cardRef,
   onPlay,
   onToggleFavorite,
@@ -275,6 +303,9 @@ function SentenceCard({
   playing: boolean
   favorite: boolean
   pinyinOn: boolean
+  selectable?: boolean
+  selected?: boolean
+  onToggleSelect?: () => void
   cardRef?: (el: HTMLDivElement | null) => void
   onPlay: () => void
   onToggleFavorite: () => void
@@ -297,27 +328,40 @@ function SentenceCard({
         'relative cursor-pointer rounded-2xl border p-3 transition-colors',
         active
           ? 'border-primary/25 bg-primary/10'
-          : 'border-border bg-card hover:border-primary/25',
+          : selected
+            ? 'border-primary/40 bg-primary/5'
+            : 'border-border bg-card hover:border-primary/25',
       )}
     >
       <div className="flex items-center justify-between">
-        <button
-          type="button"
-          aria-label={favorite ? '取消难块标记' : '标记为难块'}
-          aria-pressed={favorite}
-          onClick={(e) => {
-            e.stopPropagation()
-            onToggleFavorite()
-          }}
-          className="-ml-1 flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <Star
-            className={cn(
-              'size-4.5',
-              favorite && 'fill-amber-400 text-amber-500',
-            )}
-          />
-        </button>
+        <span className="flex items-center gap-1">
+          {selectable && (
+            <Checkbox
+              checked={!!selected}
+              aria-label={`勾选第 ${index + 1} 句`}
+              onClick={(e) => e.stopPropagation()}
+              onCheckedChange={() => onToggleSelect?.()}
+              className="mr-0.5"
+            />
+          )}
+          <button
+            type="button"
+            aria-label={favorite ? '取消难块标记' : '标记为难块'}
+            aria-pressed={favorite}
+            onClick={(e) => {
+              e.stopPropagation()
+              onToggleFavorite()
+            }}
+            className="-ml-1 flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <Star
+              className={cn(
+                'size-4.5',
+                favorite && 'fill-amber-400 text-amber-500',
+              )}
+            />
+          </button>
+        </span>
         <button
           type="button"
           onClick={(e) => {
@@ -452,6 +496,166 @@ export function TtsPlayer({
 
   // ---- 每句音频缓存（key: provider|voice|speed|idx） ----
   const cacheRef = React.useRef<Map<string, string>>(new Map())
+
+  // ---- 选择导出 / 分享 / 搜索（v2.10.0+） ----
+  const [selMode, setSelMode] = React.useState(false)
+  const [selSet, setSelSet] = React.useState<Set<number>>(new Set())
+  const [ttsQuery, setTtsQuery] = React.useState('')
+  const [ttsBusy, setTtsBusy] = React.useState(false)
+  const filteredIdxs = React.useMemo(() => {
+    const q = ttsQuery.trim()
+    const all = sentences.map((_, i) => i)
+    if (!q) return all
+    return all.filter((i) => sentences[i].includes(q))
+  }, [sentences, ttsQuery])
+
+  const toggleSel = React.useCallback((i: number) => {
+    setSelSet((prev) => {
+      const n = new Set(prev)
+      if (n.has(i)) n.delete(i)
+      else n.add(i)
+      return n
+    })
+  }, [])
+  const selectAllVisible = React.useCallback(() => {
+    setSelSet(new Set(filteredIdxs))
+  }, [filteredIdxs])
+  const clearSel = React.useCallback(() => setSelSet(new Set()), [])
+  const exitSel = React.useCallback(() => {
+    setSelMode(false)
+    setSelSet(new Set())
+    setTtsQuery('')
+  }, [])
+
+  /** 当前引擎参数（导出/分享用，读最新值）。 */
+  const currentEngine = React.useCallback(() => {
+    const p = providerRef.current
+    return {
+      provider: p,
+      voice:
+        p === 'custom'
+          ? customVoiceRef.current.trim() || 'alloy'
+          : voiceRef.current,
+      speed: speedRef.current,
+    }
+  }, [])
+
+  /** 导出的块序号：勾选了就导勾选的，否则全部（可勾选多个或所有）。 */
+  const exportIdxs = React.useCallback((): number[] => {
+    if (selMode && selSet.size > 0) return [...selSet].sort((a, b) => a - b)
+    return sentences.map((_, i) => i)
+  }, [selMode, selSet, sentences])
+
+  /** 导出选中/全部朗读 → 单块直接下载音频，多块 ZIP 按区块分区。 */
+  const exportSelected = React.useCallback(async () => {
+    if (ttsBusy) return
+    if (providerRef.current === 'browser') {
+      toast.error('浏览器语音无法导出音频文件，请切换 z-ai 或第三方引擎')
+      return
+    }
+    const idxs = exportIdxs()
+    if (idxs.length === 0) {
+      toast.warning('请先勾选要导出的朗读块')
+      return
+    }
+    setTtsBusy(true)
+    const tid = toast.loading(`正在导出 ${idxs.length} 块朗读…`)
+    try {
+      const eng = currentEngine()
+      const res = await fetch('/api/tts/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          books: [
+            {
+              cardId: cardId ?? '',
+              cardTitle: cardTitle ?? '',
+              blocks: idxs.map((i) => ({ index: i, text: sentences[i] })),
+            },
+          ],
+          voice: eng.voice,
+          speed: eng.speed,
+          provider: eng.provider,
+        }),
+      })
+      if (!res.ok) {
+        const e = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(e.error || '导出失败')
+      }
+      const blob = await res.blob()
+      const ext = blob.type.includes('zip')
+        ? 'zip'
+        : blob.type.includes('mpeg')
+          ? 'mp3'
+          : 'wav'
+      downloadBlob(
+        `${safeExportName(cardTitle || '朗读')}-朗读.${ext}`,
+        blob,
+      )
+      toast.success(
+        idxs.length === 1
+          ? '已导出该块朗读'
+          : `已导出 ${idxs.length} 块朗读（ZIP 按区块分区）`,
+        { id: tid },
+      )
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '导出失败', { id: tid })
+    } finally {
+      setTtsBusy(false)
+    }
+  }, [ttsBusy, exportIdxs, currentEngine, cardId, cardTitle, sentences])
+
+  /** 分享选中/全部朗读 → 生成 /s/<token> 公开链接（分享列表可管理）。 */
+  const shareSelected = React.useCallback(async () => {
+    if (ttsBusy) return
+    if (providerRef.current === 'browser') {
+      toast.error('浏览器语音无法分享，请切换 z-ai 或第三方引擎')
+      return
+    }
+    const idxs = exportIdxs()
+    if (idxs.length === 0) {
+      toast.warning('请先勾选要分享的朗读块')
+      return
+    }
+    setTtsBusy(true)
+    const tid = toast.loading(`正在准备分享 ${idxs.length} 块朗读…`)
+    try {
+      const eng = currentEngine()
+      const res = await fetch('/api/shares', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create',
+          kind: 'tts',
+          cardId: cardId ?? '',
+          cardTitle: cardTitle || '朗读',
+          items: idxs.map((i) => ({
+            text: sentences[i],
+            title: `${i + 1}. ${sentences[i].slice(0, 26)}`,
+          })),
+          voice: eng.voice,
+          speed: eng.speed,
+          days: 0,
+        }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        share?: { token?: string }
+        error?: string
+      }
+      if (!res.ok || !data.share?.token) throw new Error(data.error || '创建分享失败')
+      const link = `${window.location.origin}/s/${data.share.token}`
+      try {
+        await navigator.clipboard.writeText(link)
+        toast.success(`朗读分享链接已复制（${idxs.length} 块，永久有效，可在分享管理中取消）`, { id: tid })
+      } catch {
+        toast.info(`分享链接：${link}`, { id: tid })
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '分享失败', { id: tid })
+    } finally {
+      setTtsBusy(false)
+    }
+  }, [ttsBusy, exportIdxs, currentEngine, cardId, cardTitle, sentences])
 
   // ---- 难块收藏（按句子文本持久化，文本改动不丢收藏） ----
   const favStorageKey = `bb-tts-hardblocks:${favoritesKey ?? cardTitle ?? 'default'}`
@@ -862,6 +1066,9 @@ export function TtsPlayer({
                 : voiceRef.current,
             speed: speedRef.current,
             provider: providerRef.current,
+            // 服务端 TtsCache 归属：同书同内容命中缓存复用（省 token）
+            cardId: cardId || undefined,
+            cardTitle: cardTitle || undefined,
           }),
         })
         if (!res.ok) {
@@ -1296,6 +1503,72 @@ export function TtsPlayer({
             </Popover>
           </div>
 
+          {/* ---------- 选择 / 导出 / 分享（v2.10.0+） ---------- */}
+          <div className="flex items-center gap-1 pb-1 pt-0.5">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={selMode ? '退出选择' : '选择朗读块'}
+              aria-pressed={selMode}
+              onClick={() => (selMode ? exitSel() : setSelMode(true))}
+              className={cn('size-8 shrink-0 rounded-full', selMode && 'text-primary')}
+            >
+              <ListChecks className="size-4" strokeWidth={1.75} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="导出朗读（勾选的块或全部）"
+              onClick={() => void exportSelected()}
+              disabled={ttsBusy || len === 0}
+              className="size-8 shrink-0 rounded-full"
+            >
+              <Download className="size-4" strokeWidth={1.75} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="分享朗读（勾选的块或全部）"
+              onClick={() => void shareSelected()}
+              disabled={ttsBusy || len === 0}
+              className="size-8 shrink-0 rounded-full"
+            >
+              <Share2 className="size-4" strokeWidth={1.75} />
+            </Button>
+            <span className="ml-auto text-[11px] leading-tight text-muted-foreground/80">
+              {selMode
+                ? `已勾选 ${selSet.size} 块 · 未勾选时导出/分享全部`
+                : '导出/分享全部 · 点左侧图标勾选'}
+            </span>
+          </div>
+
+          {/* 选择模式工具栏：搜索 + 全选/清空 */}
+          {selMode && (
+            <div className="mb-2 flex items-center gap-2 rounded-2xl border border-border bg-muted/40 p-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={ttsQuery}
+                  onChange={(e) => setTtsQuery(e.target.value)}
+                  placeholder="搜索朗读内容，勾选匹配的块…"
+                  className="h-9 rounded-xl pl-9 text-sm"
+                />
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={selectAllVisible}
+                className="h-9 rounded-xl px-3"
+              >
+                <CheckCheck className="mr-1 size-3.5" strokeWidth={1.75} />
+                全选{ttsQuery.trim() ? `(${filteredIdxs.length})` : ''}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={clearSel} className="h-9 rounded-xl px-3">
+                清空
+              </Button>
+            </div>
+          )}
+
           {/* ---------- 内容区 ---------- */}
           {len === 0 ? (
             <div className="py-16 text-center text-sm text-muted-foreground">
@@ -1308,7 +1581,8 @@ export function TtsPlayer({
                   注音显示已开启，拼音行将在数据源接入后展示
                 </p>
               )}
-              {sentences.map((s, i) => {
+              {(selMode ? filteredIdxs : sentences.map((_, i) => i)).map((i) => {
+                const s = sentences[i]
                 const active = i === sentenceIdx && playing
                 return (
                   <SentenceCard
@@ -1319,6 +1593,9 @@ export function TtsPlayer({
                     playing={active && isPlaying}
                     favorite={favSet.has(s)}
                     pinyinOn={pinyinOn}
+                    selectable={selMode}
+                    selected={selMode && selSet.has(i)}
+                    onToggleSelect={() => toggleSel(i)}
                     cardRef={(el) => {
                       itemRefs.current[i] = el
                     }}
@@ -1328,6 +1605,11 @@ export function TtsPlayer({
                   />
                 )
               })}
+              {selMode && ttsQuery.trim() && filteredIdxs.length === 0 && (
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  没有匹配「{ttsQuery}」的朗读块
+                </p>
+              )}
             </div>
           ) : hardSentences.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-5 py-12 text-center">
