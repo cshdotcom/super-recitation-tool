@@ -26,11 +26,11 @@ export async function GET(req: NextRequest) {
     const globalCfg: AlgorithmConfig = mergeConfig(settings?.globalAlgConfig)
     const globalEnabled: string[] = safeStrArr(settings?.globalAlgEnabled, ['fsrs'])
 
-    let cardOverride: { algoType: string | null; algoConfig: string; algoEnabled: string } | null = null
+    let cardOverride: { algoType: string | null; algoConfig: string; algoEnabled: string; srsState?: string } | null = null
     if (cardId) {
       const c = await db.card.findUnique({
         where: { id: cardId },
-        select: { algoType: true, algoConfig: true, algoEnabled: true },
+        select: { algoType: true, algoConfig: true, algoEnabled: true, srsState: true },
       })
       if (c) cardOverride = c
     }
@@ -52,6 +52,8 @@ export async function GET(req: NextRequest) {
             algorithm: cardOverride.algoType,
             config: mergeConfig(cardOverride.algoConfig),
             enabled: cardEnabled,
+            // 真实记忆状态（供配置面板预览用，非 serializeCard 的脱敏字段）
+            srsState: cardOverride.srsState ?? null,
           }
         : null,
     })

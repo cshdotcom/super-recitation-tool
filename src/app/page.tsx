@@ -320,8 +320,11 @@ export default function Page() {
       return
     }
 
-    fetch('/api/auth/me')
-      .then((r) => r.json())
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((r) => {
+        if (!r.ok) throw new Error(`auth/me ${r.status}`)
+        return r.json()
+      })
       .then((res) => {
         if (!alive) return
         if (res?.account) {

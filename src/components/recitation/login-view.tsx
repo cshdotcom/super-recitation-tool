@@ -15,6 +15,9 @@ interface LoginViewProps {
   /** 系统是否已初始化账号（true = 仅可登录，false = 可注册唯一账号）。 */
   registered: boolean
   onAuthed: (account: AccountData) => void
+  /** /api/auth/me 检测失败（服务端 500/网络错误）时为 true：
+   *  显示告警条，并允许手动在 登录/注册 间切换 —— 不再把用户锁死在错误的表单里。 */
+  detectionFailed?: boolean
 }
 
 /** Read an image file, center-crop to a square and downscale to 128x128 JPEG data URL. */
@@ -49,8 +52,9 @@ function resizeImageToAvatar(file: File): Promise<string> {
   })
 }
 
-export function LoginView({ registered, onAuthed }: LoginViewProps) {
-  const mode: 'register' | 'login' = registered ? 'login' : 'register'
+export function LoginView({ registered, onAuthed, detectionFailed }: LoginViewProps) {
+  // registered 来自 /api/auth/me 探测；探测失败时可手动切换，不被锁死在错误表单
+  const [mode, setMode] = React.useState<'register' | 'login'>(registered ? 'login' : 'register')
 
   const [username, setUsername] = React.useState('')
   const [password, setPassword] = React.useState('')
@@ -141,6 +145,12 @@ export function LoginView({ registered, onAuthed }: LoginViewProps) {
 
         {/* ---------- card ---------- */}
         <div className="mt-8 rounded-3xl border border-border bg-card p-6 shadow-sm">
+          {detectionFailed && (
+            <div className="mb-4 flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-400">
+              <Info className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
+              无法确认账号状态（服务端错误，数据库可能未就绪或无写权限）。可先尝试登录；如失败请查看容器日志。
+            </div>
+          )}
           {mode === 'login' ? (
             <form onSubmit={handleLogin} className="space-y-4" autoComplete="on">
               <div className="flex items-center gap-2 rounded-xl bg-muted/60 px-3 py-2.5 text-xs text-muted-foreground">
@@ -174,6 +184,15 @@ export function LoginView({ registered, onAuthed }: LoginViewProps) {
                 {submitting && <Loader2 className="size-4 animate-spin" />}
                 登录
               </Button>
+              {detectionFailed && (
+                <button
+                  type="button"
+                  onClick={() => setMode('register')}
+                  className="w-full text-center text-xs text-muted-foreground underline-offset-4 hover:underline"
+                >
+                  尚未初始化账号？切换到注册
+                </button>
+              )}
             </form>
           ) : (
             <form onSubmit={handleRegister} className="space-y-4" autoComplete="off">
@@ -257,6 +276,15 @@ export function LoginView({ registered, onAuthed }: LoginViewProps) {
                 {submitting && <Loader2 className="size-4 animate-spin" />}
                 注册并开始使用
               </Button>
+              {detectionFailed && (
+                <button
+                  type="button"
+                  onClick={() => setMode('login')}
+                  className="w-full text-center text-xs text-muted-foreground underline-offset-4 hover:underline"
+                >
+                  已有账号？切换到登录
+                </button>
+              )}
             </form>
           )}
         </div>

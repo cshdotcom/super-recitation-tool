@@ -49,6 +49,7 @@ import {
   isValidAlgType,
 } from '@/lib/spaced-repetition'
 import { getState, putState } from '@/lib/server-state'
+import { useServerState } from '@/lib/use-server-state'
 import { todayKey } from '@/lib/use-local-storage'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -124,14 +125,15 @@ export function fmtReviewInterval(days: number | null | undefined): string {
 const ALG_KEY = 'beishuba-review-algorithm'
 const IMMERSIVE_KEY = 'beishuba-review-immersive'
 
-function readStoredAlgorithm(): AlgorithmType {
+function readStoredAlgorithm(): AlgorithmType | null {
+  // 返回 null 表示用户从未手动选过 —— 此时跟随全局默认算法
   try {
     const v = window.localStorage.getItem(ALG_KEY)
     if (isValidAlgType(v)) return v
   } catch {
     /* ignore */
   }
-  return 'fsrs'
+  return null
 }
 
 function readStoredImmersive(): boolean {
@@ -153,11 +155,16 @@ export function ReviewDueView({ onBack, onOpenCard }: ReviewDueViewProps) {
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
   const [busy, setBusy] = React.useState(false)
   const [remindOpen, setRemindOpen] = React.useState(false)
+  // 默认计划（计划管理页可多选勾选）：其绑定书的到期卡在队列中置顶
+  const [defaultPlanIds] = useServerState<string[]>('beishuba-default-plans', [])
 
   // 复习算法 + 沉浸模式（localStorage 持久化）+ 全局启用的算法集合
-  const [algorithm, setAlgorithm] = React.useState<AlgorithmType>(() =>
-    typeof window === 'undefined' ? 'fsrs' : readStoredAlgorithm(),
-  )
+  const [algorithm, setAlgorithm] = React.useState<AlgorithmType>(() => {
+    if (typeof window === 'undefined') return 'fsrs'
+    return readStoredAlgorithm() ?? 'fsrs'
+  })
+  // 是否从未手动选择过（用于决定是否跟随全局默认）
+  const neverChosenRef = React.useRef(readStoredAlgorithm() === null)
   const [enabledAlgs, setEnabledAlgs] = React.useState<AlgorithmType[]>(['fsrs'])
   const [immersive, setImmersive] = React.useState<boolean>(() =>
     typeof window === 'undefined' ? true : readStoredImmersive(),
@@ -218,6 +225,7 @@ export function ReviewDueView({ onBack, onOpenCard }: ReviewDueViewProps) {
 
       // ---- 合并队列：完全由服务端 nextReviewAt 驱动（含计划覆盖后的到期卡）----
       // 给每张到期卡附上「计划」徽标信息：activePlanId 解析到计划名 → planNames。
+      // 默认计划（计划管理页勾选，可多选）的绑定书排到队列最前（置顶生效）。
       const queue: QueueItem[] = dueCards.map((c) => {
         const planId = assignments[c.id]
         const plan = planId ? planMap.get(planId) : undefined
@@ -228,12 +236,22 @@ export function ReviewDueView({ onBack, onOpenCard }: ReviewDueViewProps) {
           planDay: null,
         }
       })
+      const isDefaultPlanCard = (q: QueueItem) => {
+        const planId = assignments[q.id]
+        return !!planId && defaultPlanIds.includes(planId)
+      }
+      queue.sort((a, b) => {
+        const da = isDefaultPlanCard(a) ? 0 : 1
+        const db_ = isDefaultPlanCard(b) ? 0 : 1
+        if (da !== db_) return da - db_
+        return 0
+      })
       setCards(queue)
     } catch (err: unknown) {
       setCards([])
       toast.error('待复习加载失败：' + (err instanceof Error ? err.message : '未知错误'))
     }
-  }, [])
+  }, [defaultPlanIds])
 
   React.useEffect(() => {
     void load()
@@ -273,14 +291,25 @@ export function ReviewDueView({ onBack, onOpenCard }: ReviewDueViewProps) {
   // ---------- 加载全局启用的算法集合 ----------
   React.useEffect(() => {
     let alive = true
-    fetch('/api/algorithms/config')
+    fetch('/api/algorithms/config', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d: { global?: { enabled?: string[]; algorithm?: string } }) => {
         if (!alive) return
         const en = (d.global?.enabled ?? []).filter(isValidAlgType)
         if (en.length > 0) setEnabledAlgs(en)
-        const ga = d.global?.algorithm
-        if (isValidAlgType(ga)) setAlgorithm(ga as AlgorithmType)
+        // 跟随规则：从未手动选过 → 用全局默认；手选过 → 尊重手选（只要仍在启用集合内）；
+        // 手选的算法被取消启用 → 回退全局默认（或集合首个）
+        setAlgorithm((cur) => {
+          if (en.length === 0) return cur
+          if (neverChosenRef.current) {
+            const ga = isValidAlgType(d.global?.algorithm) && en.includes(d.global!.algorithm as AlgorithmType) ? (d.global!.algorithm as AlgorithmType) : en[0]
+            return ga
+          }
+          if (!en.includes(cur)) {
+            return isValidAlgType(d.global?.algorithm) && en.includes(d.global!.algorithm as AlgorithmType) ? (d.global!.algorithm as AlgorithmType) : en[0]
+          }
+          return cur
+        })
       })
       .catch(() => {})
     return () => {
@@ -291,6 +320,7 @@ export function ReviewDueView({ onBack, onOpenCard }: ReviewDueViewProps) {
   // ---------- algorithm / immersive ----------
   const changeAlgorithm = (next: AlgorithmType) => {
     setAlgorithm(next)
+    neverChosenRef.current = false
     try {
       window.localStorage.setItem(ALG_KEY, next)
     } catch {
