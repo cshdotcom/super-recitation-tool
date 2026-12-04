@@ -2,8 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // 类型错误必须阻塞构建：之前 ignoreBuildErrors:true 导致历史类型错误长期潜伏
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   reactStrictMode: false,
   // 不再使用 serverExternalPackages —— 把 pdf-parse / mammoth 全部打包进

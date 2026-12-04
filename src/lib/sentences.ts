@@ -49,25 +49,69 @@ export function stripMarkup(content: string): string {
 }
 
 // Split content into sentences, keeping the trailing punctuation attached.
-// Splits after 。！？；!?; and newlines.
+// 规则：
+//   - 换行（\n / \r\n）一律断句——之前换行被 \s* 吃掉，整篇被并成一句
+//   - 行内按 。！？；!?; 断句
+//   - 单句过长（>60 字，无标点的长段落）先按 ，、：, 续切，仍超长才按长度硬切，
+//     避免 TTS / 耳返 把整段当一句念
+const SENT_END = /[。！？；!?;]/
+const SOFT_END = /[，、,：:]/
+const MAX_SENT_LEN = 60
+
+function splitLongPiece(piece: string, out: string[]) {
+  const soft: string[] = []
+  let buf = ''
+  for (const part of piece.split(/(?<=[，、,：:])\s*/)) {
+    if (!part) continue
+    if ((buf + part).length > MAX_SENT_LEN && buf) {
+      soft.push(buf)
+      buf = part
+    } else {
+      buf += part
+    }
+  }
+  if (buf) soft.push(buf)
+  for (const seg of soft) {
+    if (seg.length <= MAX_SENT_LEN) {
+      const t = seg.trim()
+      if (t) out.push(t)
+      continue
+    }
+    for (let i = 0; i < seg.length; i += MAX_SENT_LEN) {
+      const t = seg.slice(i, i + MAX_SENT_LEN).trim()
+      if (t) out.push(t)
+    }
+  }
+}
+
 export function splitSentences(content: string): string[] {
   const plain = stripMarkup(content)
   if (!plain.trim()) return []
-  const raw = plain.split(/(?<=[。！？；!?;])\s*|\r?\n/)
   const out: string[] = []
-  let buf = ''
-  for (const piece of raw) {
-    if (!piece) continue
-    buf += piece
-    if (/[。！？；!?;]\s*$/.test(piece) || piece.trim().length >= 60) {
-      const s = buf.trim()
-      if (s) out.push(s)
+  for (const line of plain.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    let buf = ''
+    const flush = () => {
+      const t = buf.trim()
+      if (t) {
+        if (t.length > MAX_SENT_LEN) splitLongPiece(t, out)
+        else out.push(t)
+      }
       buf = ''
-    } else {
-      buf += ' '
     }
+    for (const piece of line.split(/(?<=[。！？；!?;])\s*/)) {
+      if (!piece) continue
+      // 单独一段已超长：先结算前文，再对这段做续切
+      if (piece.length > MAX_SENT_LEN) {
+        flush()
+        splitLongPiece(piece, out)
+        continue
+      }
+      buf += piece
+      // 句末标点即结算：之前只在超长时结算，导致整段被拼成一句
+      if (SENT_END.test(piece.trimEnd().slice(-1)) || buf.length > MAX_SENT_LEN) flush()
+    }
+    flush()
   }
-  const tail = buf.trim()
-  if (tail) out.push(tail)
   return out.length > 0 ? out : [plain.trim()]
 }

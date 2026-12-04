@@ -34,6 +34,16 @@ jobs:
         env:
           DATABASE_URL: file:${{ github.workspace }}/db/custom.db
 
+      - name: Type check (tsc --noEmit)
+        run: bunx tsc --noEmit
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+
+      - name: Unit tests (bun test)
+        run: bun test
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+
       - name: Build application
         run: bun run build
         env:

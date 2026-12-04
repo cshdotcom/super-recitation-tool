@@ -249,6 +249,7 @@ export function ttsCacheHash(
   speed: number,
   text: string,
 ): string {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- 仅服务端用到，避免把 node:crypto 打进客户端包
   const { createHash } = require('node:crypto') as typeof import('node:crypto')
   return createHash('sha256')
     .update(`${provider}|${voice}|${speed.toFixed(2)}|${text}`)

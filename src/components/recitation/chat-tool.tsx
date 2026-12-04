@@ -142,6 +142,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { splitThinking, stripThinkingForCopy } from '@/lib/chat-text'
 
 const MAX_IMAGES = 4
 /** Files smaller than this keep their original data URL; larger get compressed. */
@@ -319,27 +320,6 @@ function splitAskSegments(content: string): AskSegment[] {
   return segs
 }
 
-/**
- * 复制/导出用的正文：去掉 <thinking> 思考块。
- * 只影响落到剪贴板/文件的内容，界面上「💭 思考过程」折叠块照常显示。
- */
-function stripThinkingForCopy(raw: string): string {
-  return splitThinking(raw).body.trim()
-}
-
-/** 拆出 AI 回复开头的 <thinking>…</thinking> 自我思考块（容错未闭合）。 */
-function splitThinking(raw: string): { thinking: string; body: string } {
-  const closed = raw.match(/<thinking>([\s\S]*?)<\/thinking>/i)
-  if (closed && closed.index !== undefined) {
-    const body = (raw.slice(0, closed.index) + raw.slice(closed.index + closed[0].length)).trim()
-    return { thinking: closed[1].trim(), body }
-  }
-  const open = raw.match(/<thinking>([\s\S]*)$/i)
-  if (open && open.index !== undefined) {
-    return { thinking: open[1].trim(), body: raw.slice(0, open.index).trim() }
-  }
-  return { thinking: '', body: raw }
-}
 
 /** Convert a picked image file to a data URL, compressing oversized ones. */
 function processImageFile(file: File): Promise<string> {
