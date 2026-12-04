@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { bumpSettingsRevision } from '@/lib/settings-bus'
 
 import type { AccountData, CardData, KwEntry, Mastery, MaterialBlock, ProjectData, SettingsData } from '@/lib/types'
 import { kwText, normKeywordEntries } from '@/lib/cloze'
@@ -886,17 +887,36 @@ export default function Page() {
   }, [])
 
   // ---------- settings ----------
+  const settingsRef = React.useRef<SettingsData | null>(null)
+  React.useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+
   const handleChangeSettings = React.useCallback(
     (patch: Partial<SettingsData>) => {
+      // 乐观更新只用于即时反馈；失败要回滚，否则界面显示已保存、服务端没落库
+      const before = settingsRef.current
       setSettings((prev) => (prev ? { ...prev, ...patch } : prev))
       if (patch.theme) setTheme(patch.theme)
-      void fetch('/api/settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      }).catch(() => {
-        toast.error('设置保存失败，请重试')
-      })
+      void (async () => {
+        try {
+          const res = await fetch('/api/settings', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch),
+          })
+          if (!res.ok) {
+            const body = (await res.json().catch(() => ({}))) as { error?: string }
+            throw new Error(body.error || `保存失败 (${res.status})`)
+          }
+          // 广播：已挂载的朗读/耳返/默写面板立即重取设置
+          bumpSettingsRevision()
+        } catch (err) {
+          if (before) setSettings(before)
+          if (patch.theme && before?.theme) setTheme(before.theme)
+          toast.error(err instanceof Error ? err.message : '设置保存失败，请重试')
+        }
+      })()
     },
     [setTheme],
   )

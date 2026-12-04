@@ -131,6 +131,10 @@ export async function PATCH(req: NextRequest) {
       // 0.5-3，与 clampSpeed 一致
       data.ttsSpeed = Math.min(3, Math.max(0.5, body.ttsSpeed))
     }
+    if (typeof body?.ttsChunkMax === 'number' && Number.isFinite(body.ttsChunkMax)) {
+      // 单次合成最大字数：与 lib/tts-chunk 的区间保持一致
+      data.ttsChunkMax = Math.min(2000, Math.max(200, Math.round(body.ttsChunkMax)))
+    }
     // ASR provider: same options as TTS
     if (typeof body?.asrProvider === 'string') {
       data.asrProvider =

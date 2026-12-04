@@ -6,6 +6,7 @@
 // message, each base64 payload <= 2MB — otherwise 400. Valid images are
 // forwarded through chatComplete (vision-capable payload, see src/lib/ai.ts).
 import { NextRequest, NextResponse } from 'next/server'
+import { describeAiError } from '@/lib/ai-error'
 import { chatComplete, type ChatOptions } from '@/lib/ai'
 import { getAIConfig } from '@/lib/settings'
 import { db } from '@/lib/db'
@@ -384,8 +385,12 @@ ${FORMAT_PROMPT_AN}`
     const reply = await chatComplete(finalMessages, config, aiChatOptions)
     return NextResponse.json({ reply })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
     console.error('[POST /api/chat] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    // 不把内部配置路径/堆栈吐给界面；配置缺失 → 400 + 可执行提示
+    const failure = describeAiError(err)
+    return NextResponse.json(
+      { error: failure.message, needsConfig: failure.needsConfig },
+      { status: failure.status },
+    )
   }
 }

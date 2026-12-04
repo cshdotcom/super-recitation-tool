@@ -63,13 +63,11 @@ import {
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { PhoneTapIll } from '@/components/recitation/illustrations'
+import { BROWSER_CHUNK_MAX, splitSpeechText } from '@/lib/tts-chunk'
 
 const CUSTOM_VOICE_KEY = 'tts-custom-voice'
 /** 服务端持久化 key（/api/state）— 自定义音色真源。 */
 const VOICE_STATE_KEY = 'ui:tts-custom-voice'
-
-/** Max chars per utterance — speechSynthesis silently drops long utterances. */
-const MAX_CHUNK_LEN = 120
 
 /** 播放模式：顺序播放 → 单曲循环 → 本书循环 */
 type PlayMode = 'order' | 'repeat-one' | 'loop-all'
@@ -195,22 +193,11 @@ export interface TtsPlayerProps {
 }
 
 /**
- * Split text into <=120-char chunks, preferring cuts at sentence punctuation.
+ * 浏览器 Web Speech 的分片：交给统一切片器（段落 → 句子 → 逗号），
+ * 上限压到 BROWSER_CHUNK_MAX——内核超过 160 字左右会静默吞字。
  */
-function splitSpeechChunks(text: string, maxLen = MAX_CHUNK_LEN): string[] {
-  const chunks: string[] = []
-  let buf = ''
-  const push = () => {
-    const t = buf.trim()
-    if (t) chunks.push(t)
-    buf = ''
-  }
-  for (const ch of text) {
-    buf += ch
-    if (/[。！？；!?;\n]/.test(ch) || buf.length >= maxLen) push()
-  }
-  push()
-  return chunks
+function splitSpeechChunks(text: string, maxLen = BROWSER_CHUNK_MAX): string[] {
+  return splitSpeechText(text, maxLen)
 }
 
 function formatMMSS(totalSeconds: number): string {

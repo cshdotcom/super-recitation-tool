@@ -272,6 +272,8 @@ export interface SettingsData {
   ttsVoiceURI: string
   /** 全局默认 TTS 倍速 0.5-3（per-context 未设置时回退；默认 1） */
   ttsSpeed: number
+  /** 单次合成请求最大字数（长文自动切片的长度上限，200-2000，默认 900） */
+  ttsChunkMax: number
   asrProvider: VoiceProvider
   asrBaseURL: string
   asrApiKey: string

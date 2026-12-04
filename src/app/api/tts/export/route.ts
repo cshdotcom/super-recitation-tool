@@ -33,6 +33,7 @@ async function getTtsSettings(): Promise<{
   baseURL: string
   apiKey: string
   model: string
+  chunkMax: number
 }> {
   try {
     const row = (await db.settings.findUnique({
@@ -43,9 +44,10 @@ async function getTtsSettings(): Promise<{
       baseURL: readString(row?.ttsBaseURL),
       apiKey: readString(row?.ttsApiKey),
       model: readString(row?.ttsModel),
+      chunkMax: Number(row?.ttsChunkMax) || 900,
     }
   } catch {
-    return { provider: 'zai', baseURL: '', apiKey: '', model: '' }
+    return { provider: 'zai', baseURL: '', apiKey: '', model: '', chunkMax: 900 }
   }
 }
 
@@ -66,7 +68,7 @@ async function synthWithCache(opts: {
   voice: string
   speed: number
   provider: TtsProvider
-  settings: { baseURL: string; apiKey: string; model: string }
+  settings: { baseURL: string; apiKey: string; model: string; chunkMax?: number }
   cardId: string
   cardTitle: string
   fromCache: boolean
@@ -96,6 +98,7 @@ async function synthWithCache(opts: {
     voice,
     speed,
     settings: { provider, baseURL: settings.baseURL, apiKey: settings.apiKey, model: settings.model },
+    maxChunk: settings.chunkMax,
   })
   try {
     if (audio.length > 0 && audio.length <= 6 * 1024 * 1024) {

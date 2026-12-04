@@ -17,6 +17,8 @@ import { getSessionUser } from '@/lib/auth'
 import { db } from '@/lib/db'
 
 const SETTINGS_ID = 'singleton'
+/** 单次识别音频上限（字节）。识别不做切片，超限直接报错。 */
+const MAX_ASR_BYTES = 25 * 1024 * 1024
 
 type AsrProvider = 'zai' | 'custom' | 'browser'
 
@@ -81,6 +83,15 @@ export async function POST(req: NextRequest) {
     const file = formData.get('file') as File | null
     if (!file) {
       return NextResponse.json({ error: '未提供音频' }, { status: 400 })
+    }
+    // 25MB ≈ 十几分钟 webm/opus。超过就明确拒绝，绝不偷偷切片。
+    if (file.size > MAX_ASR_BYTES) {
+      return NextResponse.json(
+        {
+          error: `录音过大（${(file.size / 1024 / 1024).toFixed(1)}MB），单次识别上限 25MB。请分段录音后分别识别。`,
+        },
+        { status: 413 }
+      )
     }
 
     const providerField = formData.get('provider')

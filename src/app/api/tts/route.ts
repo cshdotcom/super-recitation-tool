@@ -39,6 +39,8 @@ async function getTtsSettings(): Promise<{
   baseURL: string
   apiKey: string
   model: string
+  /** 单次合成最大字数（设置里可调，缺省 900） */
+  chunkMax: number
 }> {
   try {
     const row = (await db.settings.findUnique({
@@ -49,9 +51,10 @@ async function getTtsSettings(): Promise<{
       baseURL: readString(row?.ttsBaseURL),
       apiKey: readString(row?.ttsApiKey),
       model: readString(row?.ttsModel),
+      chunkMax: Number(row?.ttsChunkMax) || 900,
     }
   } catch {
-    return { provider: 'zai', baseURL: '', apiKey: '', model: '' }
+    return { provider: 'zai', baseURL: '', apiKey: '', model: '', chunkMax: 900 }
   }
 }
 
@@ -142,6 +145,7 @@ export async function POST(req: NextRequest) {
         apiKey: settings.apiKey,
         model: settings.model,
       },
+      maxChunk: settings.chunkMax,
     })
 
     // ---- 写入缓存（失败只记录日志，不影响返回音频）----

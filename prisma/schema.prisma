@@ -111,6 +111,9 @@ model Settings {
   ttsVoiceLabel String?
   ttsVoiceURI   String?
   ttsSpeed    Float?
+  // 单次合成请求的最大字数（长文自动切片的上限，200-2000，默认 900）。
+  // 客户端按「区块 → 句子 → 逗号」顺序切，不是无脑按长度截断。
+  ttsChunkMax Int     @default(900)
   // ASR provider: zai | custom(OpenAI 兼容 /audio/transcriptions) | browser(SpeechRecognition)
   asrProvider String  @default("zai")
   asrBaseURL  String?

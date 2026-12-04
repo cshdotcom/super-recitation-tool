@@ -6,7 +6,8 @@
 // 引擎本身不做鉴权与缓存 —— 只负责「文本 → 音频 Buffer」。
 import { getZAI } from '@/lib/zai'
 
-export const MAX_CHUNK = 900
+export { TTS_CHUNK_DEFAULT as MAX_CHUNK, clampChunkMax } from '@/lib/tts-chunk'
+import { splitSpeechText } from '@/lib/tts-chunk'
 
 export type TtsProvider = 'zai' | 'custom' | 'browser'
 
@@ -24,32 +25,9 @@ interface FmtInfo {
 }
 
 /** Split text into chunks no longer than maxLen, breaking on sentence boundaries. */
-export function splitTextIntoChunks(text: string, maxLen = MAX_CHUNK): string[] {
-  if (text.length <= maxLen) return [text]
-  const chunks: string[] = []
-  const parts = text.match(/[^。！？!?.\n]*[。！？!?.\n]?/g) || [text]
-  let buf = ''
-  for (const p of parts) {
-    if (!p) continue
-    if (p.length > maxLen) {
-      if (buf) {
-        chunks.push(buf)
-        buf = ''
-      }
-      for (let i = 0; i < p.length; i += maxLen) {
-        chunks.push(p.slice(i, i + maxLen))
-      }
-      continue
-    }
-    if ((buf + p).length > maxLen) {
-      if (buf) chunks.push(buf)
-      buf = p
-    } else {
-      buf += p
-    }
-  }
-  if (buf) chunks.push(buf)
-  return chunks.filter((c) => c.length > 0)
+/** 兼容旧接口：交给统一分块器（按段落 → 句子 → 逗号逐级切）。 */
+export function splitTextIntoChunks(text: string, maxLen = 900): string[] {
+  return splitSpeechText(text, maxLen)
 }
 
 /** Walk the RIFF chunks of a WAV buffer, returning the fmt info and the PCM data. */
@@ -166,9 +144,11 @@ export async function synthesize(opts: {
   voice: string
   speed: number
   settings: TtsEngineSettings
+  /** 单次请求最大字数（设置项 ttsChunkMax），缺省 900 */
+  maxChunk?: number
 }): Promise<{ audio: Buffer; mime: string }> {
-  const { text, voice, speed, settings } = opts
-  const chunks = splitTextIntoChunks(text, MAX_CHUNK)
+  const { text, voice, speed, settings, maxChunk } = opts
+  const chunks = splitTextIntoChunks(text, maxChunk ?? 900)
 
   if (settings.provider === 'custom') {
     if (!settings.baseURL || !settings.apiKey) {
@@ -178,14 +158,33 @@ export async function synthesize(opts: {
     const parts: Buffer[] = []
     let upstreamType = ''
     for (const chunk of chunks) {
-      const r = await synthesizeCustomChunk({
-        baseURL: settings.baseURL,
-        apiKey: settings.apiKey,
-        model: settings.model,
-        chunk,
-        voice: v,
-        speed,
-      })
+      // 单块重试：长文一次要发十几个请求，任何一块瞬时失败都不该让整篇朗读报废，
+      // 更不能从头重来（又慢又费额度）。
+      let r: Awaited<ReturnType<typeof synthesizeCustomChunk>> | null = null
+      let lastErr: unknown = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          r = await synthesizeCustomChunk({
+            baseURL: settings.baseURL,
+            apiKey: settings.apiKey,
+            model: settings.model,
+            chunk,
+            voice: v,
+            speed,
+          })
+          break
+        } catch (e) {
+          lastErr = e
+          const m = e instanceof Error ? e.message : String(e)
+          if (!/429|Too many|timeout|ECONN|502|503/i.test(m)) throw e
+          await sleep(600 * (attempt + 1))
+        }
+      }
+      if (!r) {
+        throw lastErr instanceof Error
+          ? new Error(`第 ${parts.length + 1}/${chunks.length} 段合成失败：${lastErr.message.slice(0, 80)}`)
+          : new Error(`第 ${parts.length + 1}/${chunks.length} 段合成失败`)
+      }
       if (!upstreamType) upstreamType = r.contentType
       parts.push(r.buffer)
     }

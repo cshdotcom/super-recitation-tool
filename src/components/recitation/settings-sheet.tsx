@@ -18,6 +18,7 @@ import {
   Palette,
   Play,
   RefreshCw,
+  Scissors,
   Sparkles,
   Star,
   Trash2,
@@ -27,6 +28,7 @@ import {
 import { toast } from 'sonner'
 
 import { pickVoice, useBrowserVoices } from '@/components/recitation/voice-detect'
+import { VoicePresets } from '@/components/recitation/voice-presets'
 
 import type {
   CardData,
@@ -635,6 +637,8 @@ export function SettingsSheet({
     ttsVoiceURI: '',
     // 默认全局倍速 0.5-3
     ttsSpeed: 1,
+    // 单次合成请求最大字数（长文自动切片上限）
+    ttsChunkMax: 900,
     asrProvider: 'zai' as VoiceProvider,
     asrBaseURL: '',
     asrApiKey: '',
@@ -669,6 +673,7 @@ export function SettingsSheet({
         ttsVoiceLabel: settings.ttsVoiceLabel ?? '',
         ttsVoiceURI: settings.ttsVoiceURI ?? '',
         ttsSpeed: clampSpeed(settings.ttsSpeed ?? 1),
+        ttsChunkMax: settings.ttsChunkMax ?? 900,
         asrProvider: settings.asrProvider,
         asrBaseURL: settings.asrBaseURL,
         asrApiKey: settings.asrApiKey,
@@ -1578,6 +1583,58 @@ export function SettingsSheet({
                       })}
                     </div>
                   </div>
+
+                  {/* 长文切片：单次合成请求的最大字数 */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <Scissors className="size-3" /> 单次合成最大字数
+                      </Label>
+                      <span className="text-xs font-medium tabular-nums text-foreground/80">
+                        {voiceDraft.ttsChunkMax} 字
+                      </span>
+                    </div>
+                    <Slider
+                      value={[voiceDraft.ttsChunkMax]}
+                      min={200}
+                      max={2000}
+                      step={100}
+                      onValueChange={([v]) =>
+                        setVoiceDraft((d) => ({ ...d, ttsChunkMax: v ?? 900 }))
+                      }
+                      aria-label="单次合成最大字数"
+                    />
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      长文按「段落 → 句子 → 逗号」顺序切片，不会把一句话劈成两半。
+                      调小更稳（个别服务商限制严），调大请求更少、停顿更自然；系统语音固定在
+                      160 字以内（内核会吞字）。
+                    </p>
+                  </div>
+
+                  <VoicePresets
+                    current={{
+                      provider: voiceDraft.ttsProvider,
+                      voice: voiceDraft.ttsVoice,
+                      label: voiceDraft.ttsVoiceLabel,
+                      voiceURI: voiceDraft.ttsVoiceURI,
+                      speed: voiceDraft.ttsSpeed,
+                      chunkMax: voiceDraft.ttsChunkMax,
+                    }}
+                    onApply={(p) => {
+                      setVoiceDraft((d) => ({
+                        ...d,
+                        ttsProvider: p.provider,
+                        ttsVoice: p.voice,
+                        ttsVoiceLabel: p.label,
+                        ttsVoiceURI: p.voiceURI,
+                        ttsSpeed: p.speed,
+                        ttsChunkMax: p.chunkMax,
+                      }))
+                      setVoiceManual(
+                        !!p.voice && !TTS_VOICES.some((v) => v.value === p.voice),
+                      )
+                    }}
+                  />
 
                   <Button
                     type="button"

@@ -34,6 +34,7 @@ export function parseSettings(row: {
   ttsVoiceLabel?: string | null
   ttsVoiceURI?: string | null
   ttsSpeed?: number | null
+  ttsChunkMax?: number | null
   asrProvider?: string | null
   asrBaseURL?: string | null
   asrApiKey?: string | null
@@ -99,7 +100,7 @@ export function parseSettings(row: {
     ttsApiKey: row?.ttsApiKey ?? '',
     ttsModel: row?.ttsModel ?? '',
     // 全局默认 TTS 音色：z-ai 音色名（tongtong/chuichui/…）或 custom 音色 id。
-    // 只接受 TTS_VOICES 里的有效值，否则空串 → 播放器回退到默认童童。
+    // 内置列表之外的 id 也允许（用户手动输入的音色），空串 → 播放器回退默认童童。
     ttsVoice:
       typeof row?.ttsVoice === 'string' && row.ttsVoice ? row.ttsVoice : '',
     ttsVoiceLabel:
@@ -110,6 +111,10 @@ export function parseSettings(row: {
       typeof row?.ttsSpeed === 'number' && Number.isFinite(row.ttsSpeed)
         ? Math.min(3, Math.max(0.5, row.ttsSpeed))
         : 1,
+    ttsChunkMax:
+      typeof row?.ttsChunkMax === 'number' && Number.isFinite(row.ttsChunkMax)
+        ? Math.min(2000, Math.max(200, Math.round(row.ttsChunkMax)))
+        : 900,
     asrProvider: voiceProvider(row?.asrProvider),
     asrBaseURL: row?.asrBaseURL ?? '',
     asrApiKey: row?.asrApiKey ?? '',

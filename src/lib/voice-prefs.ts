@@ -4,6 +4,7 @@
 // Prefs are persisted server-side via PATCH /api/settings; the server
 // shallow-merges the submitted context keys into the stored voicePrefs map.
 import * as React from 'react'
+import { getSettingsRevision, subscribeSettings } from '@/lib/settings-bus'
 import { toast } from 'sonner'
 
 import type { SettingsData, VoicePref } from '@/lib/types'
@@ -57,9 +58,15 @@ export function clampSpeed(v: unknown): number {
  */
 export function useSettingsLite(): SettingsData | null {
   const [settings, setSettings] = React.useState<SettingsData | null>(null)
+  // 版本号变化（设置保存成功）→ 重新拉一次，保证「改完立即生效」
+  const revision = React.useSyncExternalStore(
+    subscribeSettings,
+    getSettingsRevision,
+    getSettingsRevision,
+  )
   React.useEffect(() => {
     let alive = true
-    fetch('/api/settings')
+    fetch('/api/settings', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((s: SettingsData | null) => {
         if (alive && s) setSettings(s)
@@ -70,6 +77,6 @@ export function useSettingsLite(): SettingsData | null {
     return () => {
       alive = false
     }
-  }, [])
+  }, [revision])
   return settings
 }

@@ -8,6 +8,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAccount } from '@/lib/auth'
+import { mergeConfig } from '@/lib/spaced-repetition/presets'
+import { applyDailyAllowance, computeDailyAllowance } from '@/lib/spaced-repetition/daily-limit'
 
 export const runtime = 'nodejs'
 
@@ -101,7 +103,19 @@ export async function GET() {
       return 0
     })
 
-    return NextResponse.json({ cards: due })
+    // ---- 每日上限（Anki 的 New / Review 两档）----
+    // 之前 dailyNewLimit / dailyReviewLimit 只在设置界面上存在，队列完全不看，
+    // 等于设置不生效：新卡可以无限刷。额度计算抽到 daily-limit.ts（有单测）。
+    const settings = await db.settings.findUnique({ where: { id: 'singleton' } })
+    const cfg = mergeConfig(settings?.globalAlgConfig)
+    const allowance = computeDailyAllowance(logs, cfg, now)
+    const { kept: limited, hidden: hiddenByLimit } = applyDailyAllowance(due, allowance)
+
+    return NextResponse.json({
+      cards: limited,
+      // 额度信息（前端可用于显示「今日还剩 X 张新卡」；旧客户端忽略即可）
+      limits: { ...allowance, hiddenByLimit },
+    })
   } catch (err) {
     console.error('[GET /api/review/due] failed:', err)
     return NextResponse.json(
