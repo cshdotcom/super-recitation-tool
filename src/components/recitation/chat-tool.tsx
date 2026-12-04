@@ -27,10 +27,12 @@
 //   • TTS 朗读：每条 AI 回复可点击喇叭播放（useQuickTts，按 ask/supervise
 //     上下文取音色）；顶栏可开关「自动朗读」（默认关，/api/state 记忆）与
 //     「音色设置」（引擎/音色/倍速，PATCH /api/settings + sb-voice-prefs-changed）。
-//   • 选中文字 / 长按消息菜单（SelectionToolbar）：拖选或长按选词后在选区
-//     附近弹自定义浮动条（朗读 / 复制 / 追问 / 划重点 / 取消）；长按消息
-//     空白处或右键弹消息菜单（朗读 / 复制 / 引用追问 / 多选 / 删除）。桌面
-//     拖选+右键、移动端长按选词（selectionchange 延迟 300ms）；ask /
+//   • 选中文字 / 长按消息菜单（SelectionToolbar）：一套菜单两个来源——选中
+//     文字（朗读选中 / 复制 / 划重点 / 追问 / 取消）、长按消息（朗读 / 复制 /
+//     导出本条 / 引用追问 / 多选 / 删除），同一时刻只出现一个。触屏走自研
+//     选区（use-touch-selection）：关掉系统选词，长按取词、两端泪滴手柄自由
+//     拉伸、拖到边缘自动滚动续选、CSS Highlight 画高亮（不改 DOM）；桌面保留
+//     系统拖选。浮层可按住顶部把手拖走，偏移记在 localStorage；ask /
 //     supervise / 对话模式通用，多选模式自动禁用，浮层无遮罩不阻挡滚动。
 //   • 移动端：visualViewport 感知软键盘并等量收窄面板高度（输入框不被遮挡）；
 //     小图标按钮用 after 伪元素把触控热区扩到 ≥44px（视觉不变）。
@@ -77,6 +79,10 @@ import { ImageViewer } from '@/components/recitation/image-viewer'
 import { exportMessages, messagesToMarkdown, safeFileName, type ExportMessage } from '@/lib/conversation-export'
 import { FOLLOWUP_THINKING_KEY } from '@/components/recitation/followup-popover'
 
+import {
+  supportsCustomHighlight,
+  useTouchTextSelection,
+} from '@/components/recitation/use-touch-selection'
 import { cn } from '@/lib/utils'
 import type {
   ChatMessage,
@@ -603,9 +609,16 @@ interface SelectionToolbarProps {
   speakingMessageId?: string | null
 }
 
-/** 选择浮动条估高（含内边距，定位估算用）。 */
+/** 选择浮层（竖排菜单）尺寸与避让距离：留出手柄 + 手指热区。 */
+const SEL_MENU_W = 176
+const SEL_MENU_H = 5 * 40 + 12
+const SEL_MENU_GAP = 56
+/** 浮层拖动偏移的记忆 key（localStorage，跨会话） */
+const SEL_MENU_DRAG_KEY = 'sb:chat-selmenu-offset'
 const SEL_BAR_H = 46
 const SEL_BAR_GAP = 10
+/** 触屏长按取词延时：短于系统长按（~500ms），抢在系统菜单之前。 */
+const TOUCH_SELECT_MS = 420
 /** 长按消息菜单尺寸（与 long-press-menu 视觉一致）。 */
 const MSG_MENU_W = 176
 const MSG_ROW_H = 42
@@ -639,43 +652,129 @@ function SelectionToolbar({
   canSelectMessages = false,
   speakingMessageId = null,
 }: SelectionToolbarProps) {
-  const [sel, setSel] = React.useState<SelectionBarState | null>(null)
+  /** 桌面：系统选区 → 浮层。 */
+  const [bar, setBar] = React.useState<SelectionBarState | null>(null)
   const [msgMenu, setMsgMenu] = React.useState<MessageMenuState | null>(null)
   const [mounted, setMounted] = React.useState(false)
+  const [isTouch, setIsTouch] = React.useState(false)
+  /** 触屏自研选区开关：触屏 + 内核支持 Highlight API 时接管选择。 */
+  const [engineOn, setEngineOn] = React.useState(false)
   const menuRef = React.useRef<HTMLDivElement | null>(null)
   const checkTimerRef = React.useRef<number | null>(null)
   const pressTimerRef = React.useRef<number | null>(null)
   const pressStartRef = React.useRef<{ x: number; y: number } | null>(null)
   const coarseRef = React.useRef(false)
   const suppressClickUntilRef = React.useRef(0)
-  /** 手指/鼠标按在浮层按钮上的时间窗：期间不因选区塌陷、滚动而收起浮层。
-   *  （移动端点按钮会先让系统选区塌陷 → selectionchange → 220ms 后浮层消失，
-   *    点的动作就丢了，这是「两个菜单都点不动」的根因） */
+  const lastMenuOpenRef = React.useRef(0)
+  /** 手指/鼠标按在浮层按钮上的时间窗：期间不因选区塌陷、滚动而收起浮层。 */
   const tbGuardUntilRef = React.useRef(0)
   /** 超时/事件闭包里需要读取的最新 props 与浮层状态（effect 镜像，避免渲染期写 ref）。 */
   const latestRef = React.useRef({ disabled, resolveMessage, canSelectMessages })
-  const selRef = React.useRef<SelectionBarState | null>(null)
+  const barRef = React.useRef<SelectionBarState | null>(null)
   const msgMenuRef = React.useRef<MessageMenuState | null>(null)
+
+  const engine = useTouchTextSelection(containerRef, engineOn && !disabled)
+  /** 浮层被手指拖开的偏移（跨会话记忆，避免总挡住选区/手柄）。 */
+  const [menuOff, setMenuOff] = React.useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 })
+  const menuDragRef = React.useRef<{ px: number; py: number; dx: number; dy: number } | null>(null)
+  /** effect 里读最新引擎状态，避免把 engine 放进依赖导致反复重订阅。 */
+  const engineRef = React.useRef(engine)
+
   React.useEffect(() => {
     latestRef.current = { disabled, resolveMessage, canSelectMessages }
-    selRef.current = sel
+    barRef.current = bar
     msgMenuRef.current = msgMenu
+    engineRef.current = engine
   })
+
+  // 触屏判定 + 内核能力探测（只在挂载后跑，避免 SSR 不一致）
+  React.useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SEL_MENU_DRAG_KEY)
+      if (raw) {
+        const p = JSON.parse(raw) as { dx?: number; dy?: number }
+        if (typeof p.dx === 'number' && typeof p.dy === 'number') {
+          setMenuOff({ dx: p.dx, dy: p.dy })
+        }
+      }
+    } catch {
+      /* 存储不可用忽略 */
+    }
+  }, [])
+
+  const saveMenuOff = React.useCallback((next: { dx: number; dy: number }) => {
+    setMenuOff(next)
+    try {
+      window.localStorage.setItem(SEL_MENU_DRAG_KEY, JSON.stringify(next))
+    } catch {
+      /* 忽略 */
+    }
+  }, [])
+
+  const beginMenuDrag = (e: React.PointerEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    try {
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    } catch {
+      /* 忽略 */
+    }
+    menuDragRef.current = { px: e.clientX, py: e.clientY, dx: menuOff.dx, dy: menuOff.dy }
+  }
+  const moveMenuDrag = (e: React.PointerEvent) => {
+    const d = menuDragRef.current
+    if (!d) return
+    e.preventDefault()
+    saveMenuOff({ dx: d.dx + (e.clientX - d.px), dy: d.dy + (e.clientY - d.py) })
+  }
+  const endMenuDrag = (e: React.PointerEvent) => {
+    if (!menuDragRef.current) return
+    menuDragRef.current = null
+    try {
+      ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+    } catch {
+      /* 忽略 */
+    }
+  }
 
   React.useEffect(() => {
     setMounted(true)
+    const touch =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        'ontouchstart' in window ||
+        (navigator.maxTouchPoints ?? 0) > 0)
+    setIsTouch(touch)
+    coarseRef.current = touch
+    setEngineOn(touch && supportsCustomHighlight())
     return () => setMounted(false)
   }, [])
+
+  // 接管触屏选择：容器关掉系统选择与长按呼出菜单（自研手柄才有意义）
+  React.useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const on = engineOn && !disabled
+    el.style.setProperty('user-select', on ? 'none' : '')
+    el.style.setProperty('-webkit-user-select', on ? 'none' : '')
+    el.style.setProperty('-webkit-touch-callout', on ? 'none' : '')
+    return () => {
+      el.style.removeProperty('user-select')
+      el.style.removeProperty('-webkit-user-select')
+      el.style.removeProperty('-webkit-touch-callout')
+    }
+  }, [containerRef, engineOn, disabled])
 
   // 禁用（多选模式等）时立即收起全部浮层
   React.useEffect(() => {
     if (disabled) {
-      setSel(null)
+      setBar(null)
       setMsgMenu(null)
+      engineRef.current.clear()
     }
   }, [disabled])
 
-  /** 读取位于消息区内、且与消息行相交的非空选区（文字 + 选区矩形）。 */
+  /** 读取位于消息区内、且与消息行相交的非空系统选区（桌面路径）。 */
   const readSelection = React.useCallback((): { text: string; rect: DOMRect } | null => {
     const container = containerRef.current
     if (!container) return null
@@ -687,7 +786,6 @@ function SelectionToolbar({
     const node = range.commonAncestorContainer
     const el = node instanceof Element ? node : node.parentElement
     if (!el || !container.contains(el)) return null
-    // 仅消息行（data-mid）内的文字算数：空状态提示 / 加载动画等不弹菜单
     const rows = container.querySelectorAll('[data-mid]')
     let hitsMessage = false
     for (const row of rows) {
@@ -702,114 +800,82 @@ function SelectionToolbar({
     return { text, rect }
   }, [containerRef])
 
-  // ---------- 全局监听（document / window 级；容器外事件自动忽略） ----------
+  /** 视口内定位（顶部优先，放不下放下方，最后钳制）。 */
+  const placeAt = React.useCallback((rect: { top: number; bottom: number; left: number; right: number }) => {
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const estW = Math.min(vw - VIEWPORT_INSET * 2, SEL_MENU_W)
+    const centerX = (rect.left + rect.right) / 2
+    const left = Math.max(
+      VIEWPORT_INSET,
+      Math.min(centerX - estW / 2, Math.max(VIEWPORT_INSET, vw - estW - VIEWPORT_INSET)),
+    )
+    const estH = SEL_MENU_H
+    const clampTop = (t: number) => Math.max(VIEWPORT_INSET, Math.min(t, vh - estH - VIEWPORT_INSET))
+    const above = rect.top - SEL_MENU_GAP - estH
+    const below = rect.bottom + SEL_MENU_GAP
+    const top = above >= VIEWPORT_INSET ? above : below + estH <= vh - VIEWPORT_INSET ? below : clampTop(above)
+    return { top, left }
+  }, [])
+
+  // ---------- 桌面：系统选区 → 浮层 ----------
   React.useEffect(() => {
-    try {
-      coarseRef.current = window.matchMedia('(pointer: coarse)').matches
-    } catch {
-      coarseRef.current = false
-    }
+    if (engineOn) return // 触屏由自研引擎接管
     const clearCheck = () => {
       if (checkTimerRef.current !== null) {
         window.clearTimeout(checkTimerRef.current)
         checkTimerRef.current = null
       }
     }
-    const clearPress = () => {
-      if (pressTimerRef.current !== null) {
-        window.clearTimeout(pressTimerRef.current)
-        pressTimerRef.current = null
-      }
-      pressStartRef.current = null
-    }
     const hideAll = () => {
       clearCheck()
-      setSel(null)
+      setBar(null)
       setMsgMenu(null)
     }
-    /** 选区附近定位（fixed）：桌面优先选区上方，触摸端避开系统菜单放下方。 */
-    const positionBar = (rect: DOMRect): { top: number; left: number } => {
-      const vw = window.innerWidth
-      const vh = window.innerHeight
-      const estW = Math.min(vw - VIEWPORT_INSET * 2, 360)
-      const left = Math.max(VIEWPORT_INSET, Math.min(rect.left, vw - estW - VIEWPORT_INSET))
-      const topAbove = rect.top - SEL_BAR_H - SEL_BAR_GAP
-      const topBelow = rect.bottom + SEL_BAR_GAP
-      // 兜底位置：钳制到视口可见区（避免选区跨整屏时浮条出现在视口外）
-      const clampTop = (t: number) =>
-        Math.max(VIEWPORT_INSET, Math.min(t, vh - SEL_BAR_H - VIEWPORT_INSET))
-      const fitsAbove = topAbove >= VIEWPORT_INSET
-      const fitsBelow = topBelow + SEL_BAR_H <= vh - VIEWPORT_INSET
-      let top: number
-      if (coarseRef.current) {
-        top = fitsBelow ? topBelow : fitsAbove ? topAbove : clampTop(topBelow)
-      } else {
-        top = fitsAbove ? topAbove : fitsBelow ? topBelow : clampTop(topAbove)
-      }
-      return { top, left }
-    }
-    /** 防抖确认选区：有选区 → 显示/更新浮动条；无 → 收起。 */
     const scheduleCheck = (delay: number) => {
       clearCheck()
       checkTimerRef.current = window.setTimeout(() => {
         checkTimerRef.current = null
         const r = readSelection()
         if (r) {
-          setMsgMenu(null) // 选区菜单优先于长按菜单
-          setSel({ text: r.text, ...positionBar(r.rect) })
+          setMsgMenu(null)
+          setBar({ text: r.text, ...placeAt(r.rect) })
         } else {
-          setSel(null)
+          setBar(null)
         }
       }, delay)
     }
-    /** 打开消息长按/右键菜单（坐标钳制到视口内）。 */
     const openMessageMenu = (info: SelectionMessageInfo, x: number, y: number) => {
       const rows = 4 + (latestRef.current.canSelectMessages ? 1 : 0)
       const menuH = rows * MSG_ROW_H + MSG_MENU_PAD
-      const left = Math.max(
-        VIEWPORT_INSET,
-        Math.min(x, window.innerWidth - MSG_MENU_W - VIEWPORT_INSET),
-      )
-      const top = Math.max(
-        VIEWPORT_INSET,
-        Math.min(y, window.innerHeight - menuH - VIEWPORT_INSET),
-      )
-      suppressClickUntilRef.current = Date.now() + 350 // 吞掉长按后紧跟的 click
-      setSel(null)
+      const left = Math.max(VIEWPORT_INSET, Math.min(x, window.innerWidth - MSG_MENU_W - VIEWPORT_INSET))
+      const top = Math.max(VIEWPORT_INSET, Math.min(y, window.innerHeight - menuH - VIEWPORT_INSET))
+      suppressClickUntilRef.current = Date.now() + 350
+      setBar(null)
       setMsgMenu({ msg: info, top, left })
     }
-    // ---- 选区变化：触摸端延迟 300ms（等系统选词/拖动手柄稳定），桌面 80ms ----
     const onSelectionChange = () => {
-      if (Date.now() < tbGuardUntilRef.current) return // 正在点浮层按钮，别抢着收起
+      if (Date.now() < tbGuardUntilRef.current) return
       const s = window.getSelection()
       if (s && !s.isCollapsed && s.rangeCount > 0) {
-        clearPress() // 有选区 → 长按菜单让位
-        scheduleCheck(coarseRef.current ? 300 : 80)
+        scheduleCheck(80)
         return
       }
-      // 选区收起：稍候再收起浮动条（点菜单按钮时选区可能被瞬时清空）
-      if (selRef.current) scheduleCheck(220)
+      if (barRef.current) scheduleCheck(220)
     }
-    // ---- 桌面拖选结束 / 触摸抬手：尽快确认 ----
     const onMouseUp = (e: MouseEvent) => {
-      if (coarseRef.current || e.button !== 0) return
+      if (e.button !== 0) return
       scheduleCheck(40)
     }
-    const onTouchEnd = () => {
-      if (coarseRef.current) scheduleCheck(300)
-    }
-    // ---- 滚动 / 缩放：收起浮层（浮层无遮罩，本身不阻挡滚动） ----
     const onScrollOrResize = (e?: Event) => {
       if (Date.now() < tbGuardUntilRef.current) return
-      if (!selRef.current && !msgMenuRef.current) return
-      // 浮层内部的横向滚动不算，只有消息区/页面真的滚了才收起
+      if (!barRef.current && !msgMenuRef.current) return
       if (e && e.target instanceof Element && e.target.closest('[data-toolbar-root]')) return
       hideAll()
     }
-    // ---- Esc：收起浮层（捕获 + 阻断，全屏模式下先收菜单不退出全屏） ----
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (!selRef.current && !msgMenuRef.current) return
+      if (!barRef.current && !msgMenuRef.current) return
       e.preventDefault()
       e.stopPropagation()
       hideAll()
@@ -819,50 +885,11 @@ function SelectionToolbar({
         /* 忽略 */
       }
     }
-    // ---- 长按消息（触摸/手写笔）：长按处无选区才弹消息菜单 ----
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') return // 桌面走右键菜单
-      const container = containerRef.current
-      if (!container) return
-      const target = e.target
-      if (!(target instanceof Element) || !container.contains(target)) return
-      clearPress()
-      if (latestRef.current.disabled) return
-      pressStartRef.current = { x: e.clientX, y: e.clientY }
-      pressTimerRef.current = window.setTimeout(() => {
-        pressTimerRef.current = null
-        const p = pressStartRef.current
-        pressStartRef.current = null
-        if (!p || latestRef.current.disabled) return
-        if (readSelection()) return // 文字已被系统选中 → 交给选择浮动条
-        const row = target.closest('[data-mid]')
-        if (!(row instanceof HTMLElement)) return
-        const info = latestRef.current.resolveMessage(row.getAttribute('data-mid') ?? '')
-        if (!info) return
-        try {
-          navigator.vibrate?.(20)
-        } catch {
-          /* 不支持震动忽略 */
-        }
-        openMessageMenu(info, p.x, p.y)
-      }, LONG_PRESS_MS)
-    }
-    const onPointerMove = (e: PointerEvent) => {
-      const p = pressStartRef.current
-      if (!p || pressTimerRef.current === null) return
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > MOVE_TOLERANCE) clearPress()
-    }
-    const onPointerEnd = () => {
-      if (pressTimerRef.current !== null) clearPress()
-    }
-    // ---- 桌面右键消息：消息菜单；右键落在选区内：保留选择浮动条 ----
     const onContextMenu = (e: MouseEvent) => {
       const container = containerRef.current
-      if (!container) return
       const target = e.target
-      if (!(target instanceof Element) || !container.contains(target)) return
+      if (!container || !(target instanceof Element) || !container.contains(target)) return
       if (latestRef.current.disabled) return
-      clearPress() // Android 长按会先派发 contextmenu，避免重复触发
       const cur = readSelection()
       if (cur) {
         const inside =
@@ -873,7 +900,7 @@ function SelectionToolbar({
         if (inside) {
           e.preventDefault()
           setMsgMenu(null)
-          setSel({ text: cur.text, ...positionBar(cur.rect) })
+          setBar({ text: cur.text, ...placeAt(cur.rect) })
           return
         }
       }
@@ -884,27 +911,20 @@ function SelectionToolbar({
       e.preventDefault()
       openMessageMenu(info, e.clientX, e.clientY)
     }
-    // ---- 消息菜单打开时：点菜单外任意处收起（选区条 barRef 也豁免，避免两者短暂并存时误关） ----
     const onDocPointerDown = (e: PointerEvent) => {
       const t0 = e.target
-      // 按在浮层（bar / menu）上：锁定 700ms，等 click 落地
       if (t0 instanceof Element && t0.closest('[data-toolbar-root]')) {
         tbGuardUntilRef.current = Date.now() + 700
         return
       }
       if (!msgMenuRef.current) return
-      const t = e.target
-      // 命中浮层（bar / menu）→ 不关闭（用 closest 兼容 ref 时序与子元素）
-      if (t instanceof Element && t.closest('[data-toolbar-root]')) return
       setMsgMenu(null)
     }
-    // ---- 吞掉长按开消息菜单后紧跟的 click（仅当消息菜单仍打开时才吞，避免误吞选区条按钮） ----
     const onClickCapture = (e: MouseEvent) => {
       if (!msgMenuRef.current) return
       if (Date.now() > suppressClickUntilRef.current) return
       const t = e.target
       if (!(t instanceof Node)) return
-      // 命中浮层（bar / menu）→ 放行
       if (t instanceof Element && t.closest('[data-toolbar-root]')) return
       const container = containerRef.current
       if (!container || !container.contains(t)) return
@@ -914,49 +934,178 @@ function SelectionToolbar({
 
     document.addEventListener('selectionchange', onSelectionChange)
     document.addEventListener('mouseup', onMouseUp)
-    document.addEventListener('touchend', onTouchEnd, { passive: true })
-    // 只监听消息区滚动 + 窗口 resize；原先 window 捕获任何滚动都收起，
-    // 手指刚按下按钮时页面轻微回弹就把浮层关了，点击随之丢失。
     const scrollHost = containerRef.current
     scrollHost?.addEventListener('scroll', onScrollOrResize, { passive: true })
     window.addEventListener('resize', onScrollOrResize)
     window.addEventListener('keydown', onKey, true)
-    document.addEventListener('pointerdown', onPointerDown)
-    document.addEventListener('pointermove', onPointerMove)
-    document.addEventListener('pointerup', onPointerEnd)
-    document.addEventListener('pointercancel', onPointerEnd)
     document.addEventListener('contextmenu', onContextMenu)
     document.addEventListener('pointerdown', onDocPointerDown)
     document.addEventListener('click', onClickCapture, true)
     return () => {
       clearCheck()
-      clearPress()
       document.removeEventListener('selectionchange', onSelectionChange)
       document.removeEventListener('mouseup', onMouseUp)
-      document.removeEventListener('touchend', onTouchEnd)
       scrollHost?.removeEventListener('scroll', onScrollOrResize)
       window.removeEventListener('resize', onScrollOrResize)
       window.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('pointerdown', onPointerDown)
-      document.removeEventListener('pointermove', onPointerMove)
-      document.removeEventListener('pointerup', onPointerEnd)
-      document.removeEventListener('pointercancel', onPointerEnd)
       document.removeEventListener('contextmenu', onContextMenu)
       document.removeEventListener('pointerdown', onDocPointerDown)
       document.removeEventListener('click', onClickCapture, true)
     }
-  }, [readSelection, containerRef])
+  }, [containerRef, engineOn, placeAt, readSelection])
 
-  /** 收起全部浮层并清除系统选区。 */
-  const closeAll = () => {
-    setSel(null)
+  // ---------- 触屏：自研选区 + 长按 ----------
+  React.useEffect(() => {
+    if (!engineOn) return
+    const clearPress = () => {
+      if (pressTimerRef.current !== null) {
+        window.clearTimeout(pressTimerRef.current)
+        pressTimerRef.current = null
+      }
+      pressStartRef.current = null
+    }
+    const openMessageMenu = (info: SelectionMessageInfo, x: number, y: number) => {
+      const rows = 4 + (latestRef.current.canSelectMessages ? 1 : 0)
+      const menuH = rows * MSG_ROW_H + MSG_MENU_PAD
+      const left = Math.max(VIEWPORT_INSET, Math.min(x, window.innerWidth - MSG_MENU_W - VIEWPORT_INSET))
+      const top = Math.max(VIEWPORT_INSET, Math.min(y, window.innerHeight - menuH - VIEWPORT_INSET))
+      lastMenuOpenRef.current = Date.now()
+      suppressClickUntilRef.current = Date.now() + 350
+      setMsgMenu({ msg: info, top, left })
+    }
+    const resolveRow = (target: Element | null) => {
+      const row = target?.closest('[data-mid]')
+      if (!(row instanceof HTMLElement)) return null
+      return latestRef.current.resolveMessage(row.getAttribute('data-mid') ?? '')
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || latestRef.current.disabled) return
+      const container = containerRef.current
+      const target = e.target
+      if (!container || !(target instanceof Element) || !container.contains(target)) return
+      if (target.closest('[data-toolbar-root]')) return
+      clearPress()
+      const p = { x: e.clientX, y: e.clientY }
+      pressStartRef.current = p
+      pressTimerRef.current = window.setTimeout(() => {
+        pressTimerRef.current = null
+        pressStartRef.current = null
+        if (latestRef.current.disabled) return
+        // 长按取词：命中文字 → 自研选区；没文字 → 消息菜单
+        if (engineRef.current.selectAtPoint(p.x, p.y)) {
+          setMsgMenu(null)
+          try {
+            navigator.vibrate?.(16)
+          } catch {
+            /* 忽略 */
+          }
+          return
+        }
+        if (Date.now() - lastMenuOpenRef.current < 600) return
+        const info = resolveRow(target)
+        if (!info) return
+        try {
+          navigator.vibrate?.(20)
+        } catch {
+          /* 忽略 */
+        }
+        openMessageMenu(info, p.x, p.y)
+      }, TOUCH_SELECT_MS)
+    }
+    const onPointerMove = (e: PointerEvent) => {
+      const p = pressStartRef.current
+      if (!p || pressTimerRef.current === null) return
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > MOVE_TOLERANCE) clearPress()
+    }
+    const onPointerEnd = () => clearPress()
+    // 安卓长按会先派发 contextmenu：拦掉系统菜单/系统选词，改走自研选区
+    const onContextMenu = (e: Event) => {
+      const container = containerRef.current
+      const target = e.target
+      if (!container || !(target instanceof Element) || !container.contains(target)) return
+      e.preventDefault()
+      clearPress()
+      if (latestRef.current.disabled) return
+      if (target.closest('[data-toolbar-root]')) return
+      engineRef.current.selectAtPoint(
+        e instanceof MouseEvent ? e.clientX : 0,
+        e instanceof MouseEvent ? e.clientY : 0,
+      )
+    }
+    // 点空白处 / 点消息别处：收起选区与菜单
+    const onDocPointerDown = (e: PointerEvent) => {
+      const t = e.target
+      if (t instanceof Element && t.closest('[data-toolbar-root]')) {
+        tbGuardUntilRef.current = Date.now() + 700
+        return
+      }
+      if (msgMenuRef.current) setMsgMenu(null)
+      if (engineRef.current.sel) engineRef.current.clear()
+    }
+    // 长按后紧跟的 click 吞掉，避免误触消息里的按钮/提问卡
+    const onClickCapture = (e: MouseEvent) => {
+      if (Date.now() > suppressClickUntilRef.current) return
+      const t = e.target
+      if (!(t instanceof Node)) return
+      if (t instanceof Element && t.closest('[data-toolbar-root]')) return
+      const container = containerRef.current
+      if (!container || !container.contains(t)) return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (!engineRef.current.sel && !msgMenuRef.current) return
+      e.preventDefault()
+      e.stopPropagation()
+      setMsgMenu(null)
+      engineRef.current.clear()
+    }
+    // 容器滚动：选区跟着内容走，坐标重算（不收起）
+    const scrollHost = containerRef.current
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('[data-toolbar-root]')) return
+      if (engineRef.current.sel) engineRef.current.refresh()
+    }
+    const onResize = () => {
+      if (engineRef.current.sel) engineRef.current.refresh()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('pointermove', onPointerMove, true)
+    document.addEventListener('pointerup', onPointerEnd, true)
+    document.addEventListener('pointercancel', onPointerEnd, true)
+    document.addEventListener('contextmenu', onContextMenu, true)
+    document.addEventListener('pointerdown', onDocPointerDown)
+    document.addEventListener('click', onClickCapture, true)
+    window.addEventListener('keydown', onKey, true)
+    scrollHost?.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onResize)
+    return () => {
+      clearPress()
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('pointermove', onPointerMove, true)
+      document.removeEventListener('pointerup', onPointerEnd, true)
+      document.removeEventListener('pointercancel', onPointerEnd, true)
+      document.removeEventListener('contextmenu', onContextMenu, true)
+      document.removeEventListener('pointerdown', onDocPointerDown)
+      document.removeEventListener('click', onClickCapture, true)
+      window.removeEventListener('keydown', onKey, true)
+      scrollHost?.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [containerRef, engineOn])
+
+  /** 收起全部浮层并清除选区（系统 + 自研）。 */
+  const closeAll = React.useCallback(() => {
+    setBar(null)
     setMsgMenu(null)
+    engine.clear()
     try {
       window.getSelection()?.removeAllRanges()
     } catch {
       /* 忽略 */
     }
-  }
+  }, [engine])
 
   /** 复制选中文字（划重点 = 包上 ==高亮== 语法）。 */
   const copySelection = async (text: string, highlight: boolean) => {
@@ -1012,6 +1161,19 @@ function SelectionToolbar({
       ]
     : []
 
+  /** 触屏自研选区 → 浮层视图（与桌面共用同一套菜单）。 */
+  const touchSel = engine.sel
+  const clampMenu = (p: { top: number; left: number }) => ({
+    top: Math.max(VIEWPORT_INSET, Math.min(p.top + menuOff.dy, window.innerHeight - SEL_MENU_H - VIEWPORT_INSET)),
+    left: Math.max(VIEWPORT_INSET, Math.min(p.left + menuOff.dx, window.innerWidth - SEL_MENU_W - VIEWPORT_INSET)),
+  })
+  const selView: SelectionBarState | null = touchSel
+    ? {
+        text: touchSel.text,
+        ...clampMenu(placeAt({ top: touchSel.top, bottom: touchSel.bottom, left: touchSel.left, right: touchSel.right })),
+      }
+    : bar
+
   /** 选中文字时的动作（与消息菜单共用同一套 UI，不再出来两条重复的条）。 */
   const selActions: Array<{
     key: string
@@ -1019,7 +1181,7 @@ function SelectionToolbar({
     icon: React.ReactNode
     danger?: boolean
     onClick: () => void
-  }> = sel
+  }> = selView
     ? [
         {
           key: 'sel-speak',
@@ -1029,14 +1191,14 @@ function SelectionToolbar({
           ) : (
             <Volume2 className="size-4" strokeWidth={1.75} />
           ),
-          onClick: () => (reading ? onStopSpeak() : onSpeak(sel.text)),
+          onClick: () => (reading ? onStopSpeak() : onSpeak(selView.text)),
         },
         {
           key: 'sel-copy',
           label: '复制',
           icon: <Copy className="size-4" strokeWidth={1.75} />,
           onClick: () => {
-            void copySelection(sel.text, false)
+            void copySelection(selView.text, false)
             closeAll()
           },
         },
@@ -1045,7 +1207,7 @@ function SelectionToolbar({
           label: '划重点',
           icon: <Highlighter className="size-4" strokeWidth={1.75} />,
           onClick: () => {
-            void copySelection(sel.text, true)
+            void copySelection(selView.text, true)
             closeAll()
           },
         },
@@ -1054,7 +1216,7 @@ function SelectionToolbar({
           label: '追问',
           icon: <MessageCircleQuestion className="size-4" strokeWidth={1.75} />,
           onClick: () => {
-            onFollowup(sel.text)
+            onFollowup(selView.text)
             closeAll()
           },
         },
@@ -1062,9 +1224,9 @@ function SelectionToolbar({
       ]
     : []
 
-  const activeMenu = sel ? { top: sel.top, left: sel.left } : msgMenu ? { top: msgMenu.top, left: msgMenu.left } : null
+  const activeMenu = selView ? { top: selView.top, left: selView.left } : msgMenu ? { top: msgMenu.top, left: msgMenu.left } : null
 
-  const menuItems = sel
+  const menuItems = selView
     ? selActions
     : msgMenu
       ? msgActions.map((a) => ({
@@ -1080,38 +1242,85 @@ function SelectionToolbar({
         }))
       : []
 
-  if (!activeMenu || menuItems.length === 0) return null
-
   return createPortal(
-    <div
-      ref={menuRef}
-      data-toolbar-root="menu"
-      role="menu"
-      aria-label="操作"
-      className="fixed z-[93] w-44 animate-in fade-in zoom-in-95 duration-150 rounded-2xl border border-white/10 bg-zinc-900/95 p-1.5 text-white shadow-2xl backdrop-blur pointer-events-auto"
-      style={activeMenu}
-    >
-      {menuItems.map((a) => (
-        <button
-          key={a.key}
-          type="button"
-          role="menuitem"
-          onMouseDown={(e) => e.preventDefault()}
-          onPointerDown={() => {
-            // 保住 700ms 的点击窗口，系统选区塌陷也不收浮层
-            tbGuardUntilRef.current = Date.now() + 700
-          }}
-          onClick={a.onClick}
-          className={cn(
-            'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors',
-            a.danger ? 'text-red-400 hover:bg-red-500/15' : 'text-zinc-100 hover:bg-white/10',
-          )}
+    <>
+      {/* 自研选区的两端泪滴手柄（只在对触屏取得选区时出现） */}
+      {touchSel && (
+        <>
+          <div
+            data-toolbar-root="handle"
+            role="button"
+            aria-label="调整选区起点"
+            className="fixed z-[94] -mt-7 flex h-7 w-6 cursor-grab touch-none select-none items-start justify-center active:cursor-grabbing"
+            style={{ left: touchSel.start.x - 12, top: touchSel.start.y }}
+            onPointerDown={engine.beginDrag('start')}
+            onPointerMove={engine.moveDrag}
+            onPointerUp={engine.endDrag}
+            onPointerCancel={engine.endDrag}
+          >
+            <span className="pointer-events-none h-2 w-0.5 rounded-full bg-sky-500" />
+            <span className="pointer-events-none absolute top-2 size-3.5 rounded-full border-2 border-white bg-sky-500 shadow-md" />
+            <span className="pointer-events-none absolute top-0 size-6 rounded-full" />
+          </div>
+          <div
+            data-toolbar-root="handle"
+            role="button"
+            aria-label="调整选区终点"
+            className="fixed z-[94] mt-0 flex h-7 w-6 cursor-grab touch-none select-none items-end justify-center active:cursor-grabbing"
+            style={{ left: touchSel.end.x - 12, top: touchSel.end.y }}
+            onPointerDown={engine.beginDrag('end')}
+            onPointerMove={engine.moveDrag}
+            onPointerUp={engine.endDrag}
+            onPointerCancel={engine.endDrag}
+          >
+            <span className="pointer-events-none h-2 w-0.5 rounded-full bg-sky-500" />
+            <span className="pointer-events-none absolute bottom-2 size-3.5 rounded-full border-2 border-white bg-sky-500 shadow-md" />
+          </div>
+        </>
+      )}
+      {activeMenu && !engine.dragging && menuItems.length > 0 && (
+        <div
+          ref={menuRef}
+          data-toolbar-root="menu"
+          role="menu"
+          aria-label="操作"
+          className="fixed z-[93] w-44 animate-in fade-in zoom-in-95 duration-150 rounded-2xl border border-white/10 bg-zinc-900/95 p-1.5 text-white shadow-2xl backdrop-blur pointer-events-auto"
+          style={activeMenu}
         >
-          <span className="flex size-4 shrink-0 items-center justify-center">{a.icon}</span>
-          <span className="truncate">{a.label}</span>
-        </button>
-      ))}
-    </div>,
+          <div
+            role="presentation"
+            aria-hidden="true"
+            className="mb-1 flex h-4 cursor-grab touch-none items-center justify-center rounded-lg bg-white/5 active:cursor-grabbing"
+            onPointerDown={beginMenuDrag}
+            onPointerMove={moveMenuDrag}
+            onPointerUp={endMenuDrag}
+            onPointerCancel={endMenuDrag}
+          >
+            <span className="h-0.5 w-8 rounded-full bg-white/25" />
+          </div>
+          {menuItems.map((a) => (
+            <button
+              key={a.key}
+              type="button"
+              role="menuitem"
+              onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={() => {
+                // 保住 700ms 的点击窗口，系统选区塌陷/自研选区重建都不收浮层
+                tbGuardUntilRef.current = Date.now() + 700
+              }}
+              onClick={a.onClick}
+              className={cn(
+                'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors',
+                a.danger ? 'text-red-400 hover:bg-red-500/15' : 'text-zinc-100 hover:bg-white/10',
+              )}
+            >
+              <span className="flex size-4 shrink-0 items-center justify-center">{a.icon}</span>
+              <span className="truncate">{a.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>,
     document.body,
   )
 }

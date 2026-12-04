@@ -83,7 +83,7 @@ export function mergeConfig(overlay: unknown): AlgorithmConfig {
   const m = (k: keyof AlgorithmConfig, fn: (v: unknown) => unknown) => {
     if (k in o) {
       const v = fn(o[k])
-      ;(base as Record<string, unknown>)[k] = v
+      ;(base as unknown as Record<string, unknown>)[k] = v
     }
   }
   m('desiredRetention', (v) => clampNum(num(v, 0.9), 0.6, 0.95))

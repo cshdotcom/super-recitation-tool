@@ -609,7 +609,7 @@ export default function Page() {
           error?: string
         }
         if (!res.ok || (!data.content && !(data.blocks && data.blocks.length > 0))) throw new Error(data.error || 'AI 标记失败')
-        const { content, keywords } = extractClozeMarks(data.content)
+        const { content, keywords } = extractClozeMarks(data.content ?? '')
         const blocks: MaterialBlock[] =
           data.blocks && data.blocks.length > 0
             ? data.blocks.map((b) => ({ front: b.front ?? '', back: b.back ?? '' }))

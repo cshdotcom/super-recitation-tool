@@ -1233,7 +1233,9 @@ export function ReaderView({
           {/* 熟悉/模糊/忘记 评分条 — 只在复习模式出现 */}
           {reviewMode && (
             <div className="mt-3">
-              <ReviewScoreBar onScore={(a) => void handleScore(a)} />
+              <ReviewScoreBar
+                onScore={(g) => void handleScore(g === 'again' ? 'forget' : g === 'hard' ? 'fuzzy' : 'familiar')}
+              />
             </div>
           )}
 
