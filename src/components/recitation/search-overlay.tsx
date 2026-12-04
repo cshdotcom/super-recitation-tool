@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 
 import type { CardData } from '@/lib/types'
+import { useServerState } from '@/lib/use-server-state'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -146,25 +147,6 @@ const CONV_TYPE_LABEL: Record<string, string> = {
 const RECENT_KEY = 'sb-search-recent-v1'
 const RECENT_MAX = 8
 
-function loadRecent(): string[] {
-  try {
-    const raw = window.localStorage.getItem(RECENT_KEY)
-    if (!raw) return []
-    const arr = JSON.parse(raw)
-    if (!Array.isArray(arr)) return []
-    return arr.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX)
-  } catch {
-    return []
-  }
-}
-
-function saveRecent(list: string[]) {
-  try {
-    window.localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)))
-  } catch {
-    /* 隐私模式等场景忽略 */
-  }
-}
 
 // ---------- 工具 ----------
 
@@ -245,18 +227,13 @@ export function SearchOverlay({
   const [scope, setScope] = React.useState<Scope>('all')
   const [results, setResults] = React.useState<ResultItem[] | null>(null)
   const [searching, setSearching] = React.useState(false)
-  const [recent, setRecent] = React.useState<string[]>([])
+  const [recent, setRecent] = useServerState<string[]>(RECENT_KEY, [])
   // share 模式状态
   const [status, setStatus] = React.useState<ShareStatusFilter>('all')
   const [sort, setSort] = React.useState<ShareSortKey>('created')
 
   const inputRef = React.useRef<HTMLInputElement>(null)
   const seqRef = React.useRef(0)
-
-  // hydration 后再读 localStorage，避免 SSR/CSR 不一致
-  React.useEffect(() => {
-    setRecent(loadRecent())
-  }, [])
 
   // 跨模块注入搜索词（选区菜单「搜索」/ 语音搜索入口）：打开时预填并聚焦
   React.useEffect(() => {
@@ -380,11 +357,7 @@ export function SearchOverlay({
       setResults(merged)
       setSearching(false)
       // 记录最近搜索（去重置顶，≤8 条）
-      setRecent((prev) => {
-        const next = [q, ...prev.filter((x) => x !== q)].slice(0, RECENT_MAX)
-        saveRecent(next)
-        return next
-      })
+      setRecent((prev) => [q, ...prev.filter((x) => x !== q)].slice(0, RECENT_MAX))
     },
     [],
   )
@@ -597,10 +570,7 @@ export function SearchOverlay({
                   <button
                     type="button"
                     className="text-xs text-muted-foreground/70 transition-colors hover:text-destructive"
-                    onClick={() => {
-                      setRecent([])
-                      saveRecent([])
-                    }}
+                    onClick={() => setRecent([])}
                   >
                     清空
                   </button>

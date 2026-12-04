@@ -15,6 +15,7 @@ import {
 } from '@/lib/cloze'
 import type { ClozeStyle, KwEntry } from '@/lib/types'
 import { LongPressMenu, type MenuAction } from '@/components/recitation/long-press-menu'
+import { useServerState } from '@/lib/use-server-state'
 import katex from 'katex'
 // 化学公式扩展（\ce{}）——补丁与 RichContent 共享的同一 katex 实例
 import 'katex/contrib/mhchem'
@@ -32,8 +33,6 @@ const VIEWPORT_INSET = 8
 const BRUSH_SAMPLE_STEP = 4
 /** 手柄拖到视口上下边缘多少 px 内时自动滚动页面 */
 const HANDLE_AUTOSCROLL_EDGE = 88
-/** 选区菜单拖动偏移的记忆 key（localStorage，跨会话记忆） */
-const SEL_MENU_DRAG_KEY = 'sb:cloze-selmenu-offset'
 
 interface CharToken {
   text: string
@@ -573,20 +572,16 @@ export function ClozeText({
     /** 打开菜单时解析的精确出现序号（null = 未解析，走首个出现回退）。 */
     occ?: number | null
   } | null>(null)
-  // 用户拖动选区菜单产生的偏移（相对自动定位基准），localStorage 记忆。
-  const selMenuOffRef = React.useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 })
+  // 用户拖动选区菜单产生的偏移（相对自动定位基准），存服务端 /api/state
+  // （换设备/清缓存后仍在；localStorage 只做即时镜像，见 useServerState）。
+  const [selMenuOff, setSelMenuOff] = useServerState<{ dx: number; dy: number }>(
+    'cloze:selmenu-offset',
+    { dx: 0, dy: 0 },
+  )
+  const selMenuOffRef = React.useRef<{ dx: number; dy: number }>(selMenuOff)
   React.useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(SEL_MENU_DRAG_KEY)
-      if (!raw) return
-      const p = JSON.parse(raw) as { dx?: unknown; dy?: unknown }
-      if (typeof p?.dx === 'number' && typeof p?.dy === 'number') {
-        selMenuOffRef.current = { dx: p.dx, dy: p.dy }
-      }
-    } catch {
-      /* noop */
-    }
-  }, [])
+    selMenuOffRef.current = selMenuOff
+  }, [selMenuOff])
   // 手柄尖端坐标（拖拽时实时更新）；menuOpen=false 时只显示手柄不显示菜单。
   const [selTips, setSelTips] = React.useState<{
     start: { x: number; y: number }
@@ -1042,11 +1037,7 @@ export function ClozeText({
     // 记忆相对自动定位基准的偏移（下次打开继续生效）
     const off = { dx: selMenu.x - selMenu.baseX, dy: selMenu.y - selMenu.baseY }
     selMenuOffRef.current = off
-    try {
-      window.localStorage.setItem(SEL_MENU_DRAG_KEY, JSON.stringify(off))
-    } catch {
-      /* noop */
-    }
+    setSelMenuOff(off)
   }
 
   // ---- right-click (desktop): native selection OR char under cursor ----
@@ -1071,7 +1062,7 @@ export function ClozeText({
       root.contains(sel.anchorNode) &&
       root.contains(sel.focusNode)
 
-    if (nativeInside && selText && selText.length <= 200) {
+    if (nativeInside && selText) {
       // 尝试从选区起点解析精确出现序号（拖选第二处「明月」也能精准挖空这一处）。
       const anchorEl = (sel!.anchorNode?.parentElement ?? null)?.closest?.(
         '[data-char]',

@@ -40,6 +40,7 @@ import {
 import { toast } from 'sonner'
 
 import { cn } from '@/lib/utils'
+import { useServerState } from '@/lib/use-server-state'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { MEDIA_KIND_LABEL, type MediaKind } from '@/components/recitation/media-refs'
@@ -68,23 +69,6 @@ const API_KIND: Record<MediaKind, 'mermaid' | 'svg' | 'html' | 'table' | 'formul
 const CFG_INSTRUCTION_KEY = 'bs:ai-assist:instruction'
 const CFG_TEMP_ON_KEY = 'bs:ai-assist:temp-on'
 const CFG_TEMP_KEY = 'bs:ai-assist:temp'
-
-/** 读取配置（指令补充 / 是否启用自定义温度 / 温度值）；异常一律回默认值。 */
-function loadAssistConfig(): { instruction: string; tempOn: boolean; temp: number } {
-  if (typeof window === 'undefined') return { instruction: '', tempOn: false, temp: 0.7 }
-  try {
-    return {
-      instruction: window.localStorage.getItem(CFG_INSTRUCTION_KEY) ?? '',
-      tempOn: window.localStorage.getItem(CFG_TEMP_ON_KEY) === '1',
-      temp: Math.min(
-        1.5,
-        Math.max(0, Number(window.localStorage.getItem(CFG_TEMP_KEY)) || 0.7),
-      ),
-    }
-  } catch {
-    return { instruction: '', tempOn: false, temp: 0.7 }
-  }
-}
 
 // ---------- 语音输入（浏览器原生 webkitSpeechRecognition，zh-CN） ----------
 // 与 voice-input.tsx 的浏览器引擎同款逻辑：continuous + interimResults，
@@ -536,33 +520,10 @@ export function AiAssistPopover({
   const [skillsOpen, setSkillsOpen] = React.useState(false)
   /** 「查看当前源码」面板（折叠态，展示编辑器 currentCode） */
   const [srcOpen, setSrcOpen] = React.useState(false)
-  const [extraInstruction, setExtraInstruction] = React.useState('')
-  const [tempOn, setTempOn] = React.useState(false)
-  const [temperature, setTemperature] = React.useState(0.7)
-  const cfgLoadedRef = React.useRef(false)
-
-  // 打开时读一次本机配置（避免 SSR/水合不一致）
-  React.useEffect(() => {
-    if (open && !cfgLoadedRef.current) {
-      cfgLoadedRef.current = true
-      const cfg = loadAssistConfig()
-      setExtraInstruction(cfg.instruction)
-      setTempOn(cfg.tempOn)
-      setTemperature(cfg.temp)
-    }
-  }, [open])
-
-  // 配置变更 → localStorage（静默容错）
-  React.useEffect(() => {
-    if (!cfgLoadedRef.current) return
-    try {
-      window.localStorage.setItem(CFG_INSTRUCTION_KEY, extraInstruction)
-      window.localStorage.setItem(CFG_TEMP_ON_KEY, tempOn ? '1' : '0')
-      window.localStorage.setItem(CFG_TEMP_KEY, String(temperature))
-    } catch {
-      /* 私隐模式等写入失败 — 忽略 */
-    }
-  }, [extraInstruction, tempOn, temperature])
+  // 对话配置：服务端 /api/state 持久化（换设备同步），localStorage 仅镜像
+  const [extraInstruction, setExtraInstruction] = useServerState<string>(CFG_INSTRUCTION_KEY, '')
+  const [tempOn, setTempOn] = useServerState<boolean>(CFG_TEMP_ON_KEY, false)
+  const [temperature, setTemperature] = useServerState<number>(CFG_TEMP_KEY, 0.7)
 
   // 语音输入：识别完成 → 追加到输入框（start/stop 均为稳定回调，可安全进依赖数组）
   const {

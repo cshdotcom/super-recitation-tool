@@ -44,21 +44,6 @@ import { Switch } from '@/components/ui/switch'
 const CARD_OPTS_KEY = 'bb-export-card-opts'
 const DEFAULT_CARD_OPTS: CardExportOpts = { includeMedia: true, includeMarks: true }
 
-function loadCardOpts(): CardExportOpts {
-  if (typeof window === 'undefined') return DEFAULT_CARD_OPTS
-  try {
-    const raw = window.localStorage.getItem(CARD_OPTS_KEY)
-    if (!raw) return DEFAULT_CARD_OPTS
-    const p = JSON.parse(raw) as Partial<CardExportOpts>
-    return {
-      includeMedia: typeof p.includeMedia === 'boolean' ? p.includeMedia : true,
-      includeMarks: typeof p.includeMarks === 'boolean' ? p.includeMarks : true,
-    }
-  } catch {
-    return DEFAULT_CARD_OPTS
-  }
-}
-
 export type ClozeTemplate = 'sentence-start' | 'numbers' | 'rule3'
 
 interface MoreSheetProps {
@@ -295,18 +280,7 @@ export function MoreSheet({
 
   // ---- 导出（与超级编辑器导出对齐且为其超集：TXT / MD / HTML / 打印PDF / PNG / JSON） ----
   // 卡片导出选项（includeMedia/includeMarks）：从 localStorage 读取，变更时写回
-  const [cardOpts, setCardOpts] = React.useState<CardExportOpts>(DEFAULT_CARD_OPTS)
-  React.useEffect(() => {
-    if (open) setCardOpts(loadCardOpts())
-  }, [open])
-  React.useEffect(() => {
-    if (!open) return
-    try {
-      window.localStorage.setItem(CARD_OPTS_KEY, JSON.stringify(cardOpts))
-    } catch {
-      /* 隐私模式忽略 */
-    }
-  }, [open, cardOpts])
+  const [cardOpts, setCardOpts] = useServerState<CardExportOpts>(CARD_OPTS_KEY, DEFAULT_CARD_OPTS)
 
   const handleExportTxt = () => {
     toast.success(`已导出 ${exportCardTxt(card, cardOpts)}`)

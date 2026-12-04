@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 
 import { cn } from '@/lib/utils'
+import { useServerState } from '@/lib/use-server-state'
 
 export interface MenuAction {
   key: string
@@ -49,6 +50,12 @@ export function LongPressMenu({
 }: LongPressMenuProps) {
   const [open, setOpen] = React.useState<{ x: number; y: number } | null>(null)
   const [mounted, setMounted] = React.useState(false)
+  /** 菜单被手指拖开的偏移（服务端持久化，换设备也在）。 */
+  const [off, setOff] = useServerState<{ dx: number; dy: number }>('ui:lpmenu-offset', {
+    dx: 0,
+    dy: 0,
+  })
+  const dragRef = React.useRef<{ px: number; py: number; dx: number; dy: number } | null>(null)
   React.useEffect(() => setMounted(true), [])
 
   const timerRef = React.useRef<number | null>(null)
@@ -83,8 +90,37 @@ export function LongPressMenu({
   const openAt = (x: number, y: number) => {
     suppressClickRef.current = true
     openRef.current = true
-    setOpen(clampPos(x, y))
+    setOpen({ x, y })
     onOpenRef.current?.()
+  }
+
+  // ---------- 拖动把手：菜单可以拖到不挡字的位置 ----------
+  const beginDrag = (e: React.PointerEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    try {
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    } catch {
+      /* 忽略 */
+    }
+    dragRef.current = { px: e.clientX, py: e.clientY, dx: off.dx, dy: off.dy }
+  }
+  const moveDrag = (e: React.PointerEvent) => {
+    const d = dragRef.current
+    if (!d) return
+    e.preventDefault()
+    e.stopPropagation()
+    setOff({ dx: d.dx + (e.clientX - d.px), dy: d.dy + (e.clientY - d.py) })
+  }
+  const endDrag = (e: React.PointerEvent) => {
+    if (!dragRef.current) return
+    e.preventDefault()
+    dragRef.current = null
+    try {
+      ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+    } catch {
+      /* 忽略 */
+    }
   }
 
   const close = React.useCallback(() => {
@@ -153,7 +189,10 @@ export function LongPressMenu({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close()
     }
-    const onScroll = () => close()
+    const onScroll = () => {
+      if (dragRef.current) return // 拖动把手时页面轻微滚动别把菜单收掉
+      close()
+    }
     const onResize = () => close()
     window.addEventListener('keydown', onKey)
     window.addEventListener('scroll', onScroll, true)
@@ -170,9 +209,10 @@ export function LongPressMenu({
   // ---------- menu panel (portal renders only while open so closed menus
   // never block page interaction) ----------
   const menuH = actions.length * ROW_HEIGHT + MENU_PAD
-  const originX = open ? (open.x > window.innerWidth / 2 ? 'right' : 'left') : 'left'
-  const originY = open
-    ? open.y + menuH > window.innerHeight - 24
+  const pos = open ? clampPos(open.x + off.dx, open.y + off.dy) : null
+  const originX = pos ? (pos.x > window.innerWidth / 2 ? 'right' : 'left') : 'left'
+  const originY = pos
+    ? pos.y + menuH > window.innerHeight - 24
       ? 'bottom'
       : 'top'
     : 'top'
@@ -194,8 +234,8 @@ export function LongPressMenu({
         transition={{ duration: 0.14, ease: 'easeOut' }}
         style={{
           position: 'fixed',
-          left: open.x,
-          top: open.y,
+          left: pos?.x ?? 0,
+          top: pos?.y ?? 0,
           width: MENU_WIDTH,
           transformOrigin: `${originX} ${originY}`,
         }}
@@ -203,6 +243,17 @@ export function LongPressMenu({
         onClick={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.preventDefault()}
       >
+        <div
+          role="presentation"
+          aria-hidden="true"
+          className="mb-1 flex h-4 cursor-grab touch-none items-center justify-center rounded-lg bg-white/5 active:cursor-grabbing"
+          onPointerDown={beginDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        >
+          <span className="h-0.5 w-8 rounded-full bg-white/25" />
+        </div>
         {actions.map((a) => (
           <button
             key={a.key}

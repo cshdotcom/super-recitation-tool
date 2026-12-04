@@ -59,6 +59,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 
 import { cn } from '@/lib/utils'
+import { useServerState } from '@/lib/use-server-state'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -245,24 +246,6 @@ const SORT_KEY_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'title', label: '标题' },
 ]
 
-function loadSortPref(): SortPref {
-  try {
-    const raw = window.localStorage.getItem(SORT_PREF_KEY)
-    if (raw) {
-      const p = JSON.parse(raw) as Partial<SortPref>
-      if (
-        (p.key === 'custom' || p.key === 'updated' || p.key === 'created' || p.key === 'title') &&
-        (p.dir === 'asc' || p.dir === 'desc')
-      ) {
-        return { key: p.key, dir: p.dir }
-      }
-    }
-  } catch {
-    /* 损坏则用默认 */
-  }
-  return DEFAULT_SORT
-}
-
 /** 非主对话排序（custom=ord 顺序；其余按 key+dir，ord 相同回退更新时间倒序）。 */
 function sortRestConvs(
   list: ConversationSummary[],
@@ -403,7 +386,7 @@ export function ChatSidebar({
   const [convs, setConvs] = React.useState<ConversationSummary[]>([])
   const [loading, setLoading] = React.useState(false)
   // ---- 排序偏好（localStorage 记忆） ----
-  const [sortPref, setSortPref] = React.useState<SortPref>(DEFAULT_SORT)
+  const [sortPref, setSortPref] = useServerState<SortPref>(SORT_PREF_KEY, DEFAULT_SORT)
   // ---- 搜索（一级全局搜索） ----
   const [searchQ, setSearchQ] = React.useState('')
   const [searching, setSearching] = React.useState(false)
@@ -434,18 +417,6 @@ export function ChatSidebar({
   const [exportSections, setExportSections] = React.useState<ExportSection[]>([])
   const [exportAllowImage, setExportAllowImage] = React.useState(true)
   const [exportBusyTip, setExportBusyTip] = React.useState(false)
-
-  // 排序偏好：挂载读取 localStorage，变化时写回
-  React.useEffect(() => {
-    setSortPref(loadSortPref())
-  }, [])
-  React.useEffect(() => {
-    try {
-      window.localStorage.setItem(SORT_PREF_KEY, JSON.stringify(sortPref))
-    } catch {
-      /* 隐私模式忽略 */
-    }
-  }, [sortPref])
 
   const loadConversations = React.useCallback(async () => {
     setLoading(true)

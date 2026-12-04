@@ -4,6 +4,7 @@ import * as React from 'react'
 import { ChevronsDown, GripVertical, LayoutTemplate, ListOrdered, Paintbrush, Sparkles } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { useServerState } from '@/lib/use-server-state'
 
 interface ClozeEditorBarProps {
   count: number
@@ -36,24 +37,12 @@ export function ClozeEditorBar({
   onTemplate,
   onClearAll,
 }: ClozeEditorBarProps) {
-  const [lift, setLift] = React.useState(0)
+  // 上移量：服务端 /api/state 持久化（换设备同步），localStorage 仅镜像
+  const [lift, setLift] = useServerState<number>(BAR_LIFT_KEY, 0)
   const liftDragRef = React.useRef<{ startY: number; startLift: number } | null>(null)
 
-  React.useEffect(() => {
-    try {
-      const v = Number(window.localStorage.getItem(BAR_LIFT_KEY))
-      if (Number.isFinite(v) && v > 0) setLift(Math.min(v, BAR_LIFT_MAX))
-    } catch {
-      /* noop */
-    }
-  }, [])
-
   const persistLift = (v: number) => {
-    try {
-      window.localStorage.setItem(BAR_LIFT_KEY, String(v))
-    } catch {
-      /* noop */
-    }
+    setLift(Math.max(0, Math.min(v, BAR_LIFT_MAX)))
   }
 
   const beginLiftDrag = (e: React.PointerEvent) => {

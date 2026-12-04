@@ -52,6 +52,7 @@ import QRCode from 'qrcode'
 import { toast } from 'sonner'
 
 import { cn } from '@/lib/utils'
+import { useServerState } from '@/lib/use-server-state'
 import { RichContent } from '@/components/recitation/rich-content'
 import { BottomSheet } from '@/components/recitation/bottom-sheet'
 import { VoiceInput } from '@/components/recitation/voice-input'
@@ -198,24 +199,6 @@ const SORT_DIR_HINT: Record<SortKey, { asc: string; desc: string }> = {
   count: { asc: '少→多', desc: '多→少' },
 }
 
-function loadSortPref(): SortPref {
-  try {
-    const raw = window.localStorage.getItem(SORT_PREF_KEY)
-    if (raw) {
-      const p = JSON.parse(raw) as Partial<SortPref>
-      if (
-        (p.key === 'created' || p.key === 'title' || p.key === 'count') &&
-        (p.dir === 'asc' || p.dir === 'desc')
-      ) {
-        return { key: p.key, dir: p.dir }
-      }
-    }
-  } catch {
-    /* 损坏则用默认 */
-  }
-  return DEFAULT_SORT
-}
-
 const DATE_OPTIONS = [
   { key: 'all', label: '全部时间' },
   { key: '7', label: '近7天' },
@@ -270,21 +253,6 @@ type PaperExportOpts = CardExportOpts
 
 const PAPER_OPTS_KEY = 'bb-export-paper-opts'
 const DEFAULT_PAPER_OPTS: PaperExportOpts = { includeMedia: true, includeMarks: true }
-
-function loadPaperOpts(): PaperExportOpts {
-  if (typeof window === 'undefined') return DEFAULT_PAPER_OPTS
-  try {
-    const raw = window.localStorage.getItem(PAPER_OPTS_KEY)
-    if (!raw) return DEFAULT_PAPER_OPTS
-    const p = JSON.parse(raw) as Partial<PaperExportOpts>
-    return {
-      includeMedia: typeof p.includeMedia === 'boolean' ? p.includeMedia : true,
-      includeMarks: typeof p.includeMarks === 'boolean' ? p.includeMarks : true,
-    }
-  } catch {
-    return DEFAULT_PAPER_OPTS
-  }
-}
 
 function safeFilename(s: string): string {
   return (s.trim() || '试卷').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)
@@ -508,7 +476,7 @@ export function PapersView({
   // ---- 视图状态 ----
   const [bookId, setBookId] = React.useState<string>(cardId || 'all')
   const [search, setSearch] = React.useState('')
-  const [sortPref, setSortPref] = React.useState<SortPref>(DEFAULT_SORT)
+  const [sortPref, setSortPref] = useServerState<SortPref>(SORT_PREF_KEY, DEFAULT_SORT)
   const [dateRange, setDateRange] = React.useState<DateKey>('all')
   const [manageMode, setManageMode] = React.useState(false)
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
@@ -525,17 +493,7 @@ export function PapersView({
   const [busy, setBusy] = React.useState(false)
 
   // ---- 试卷导出选项（includeMedia/includeMarks）：挂载读 localStorage，变化时写回 ----
-  const [paperOpts, setPaperOpts] = React.useState<PaperExportOpts>(DEFAULT_PAPER_OPTS)
-  React.useEffect(() => {
-    setPaperOpts(loadPaperOpts())
-  }, [])
-  React.useEffect(() => {
-    try {
-      window.localStorage.setItem(PAPER_OPTS_KEY, JSON.stringify(paperOpts))
-    } catch {
-      /* 隐私模式忽略 */
-    }
-  }, [paperOpts])
+  const [paperOpts, setPaperOpts] = useServerState<PaperExportOpts>(PAPER_OPTS_KEY, DEFAULT_PAPER_OPTS)
 
   // ---- 分享（「已分享」标记 + 分享面板） ----
   const [paperShares, setPaperShares] = React.useState<Map<string, PaperShareInfo>>(new Map())
@@ -547,16 +505,6 @@ export function PapersView({
   }, [cardId])
 
   // 排序偏好：挂载读取 localStorage，变化时写回（先读后写，避免默认值覆盖存量）
-  React.useEffect(() => {
-    setSortPref(loadSortPref())
-  }, [])
-  React.useEffect(() => {
-    try {
-      window.localStorage.setItem(SORT_PREF_KEY, JSON.stringify(sortPref))
-    } catch {
-      /* 隐私模式忽略 */
-    }
-  }, [sortPref])
 
   React.useEffect(() => {
     if (cardsProp) setCardList(cardsProp)

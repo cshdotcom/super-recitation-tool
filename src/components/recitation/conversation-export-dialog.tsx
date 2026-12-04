@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { useServerState } from '@/lib/use-server-state'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -77,29 +78,6 @@ const DEFAULT_OPTS: ConvExportOptsState = {
   mdMode: 'source',
 }
 
-function loadOpts(): ConvExportOptsState {
-  if (typeof window === 'undefined') return DEFAULT_OPTS
-  try {
-    const raw = window.localStorage.getItem(CONV_OPTS_KEY)
-    if (!raw) return DEFAULT_OPTS
-    const p = JSON.parse(raw) as Partial<ConvExportOptsState>
-    const format: ExportFormat =
-      p.format && (FORMAT_OPTIONS.some((o) => o.value === p.format))
-        ? (p.format as ExportFormat)
-        : DEFAULT_OPTS.format
-    return {
-      format,
-      includeMedia: typeof p.includeMedia === 'boolean' ? p.includeMedia : true,
-      includeMarks: typeof p.includeMarks === 'boolean' ? p.includeMarks : true,
-      includeMeta: typeof p.includeMeta === 'boolean' ? p.includeMeta : true,
-      onlyUser: typeof p.onlyUser === 'boolean' ? p.onlyUser : false,
-      mdMode: p.mdMode === 'html' ? 'html' : 'source',
-    }
-  } catch {
-    return DEFAULT_OPTS
-  }
-}
-
 function snippet(text: string): string {
   const t = text.replace(/\s+/g, ' ').trim()
   return t.length > 60 ? t.slice(0, 60) + '…' : t || '（无文字内容）'
@@ -148,7 +126,7 @@ export function ConversationExportDialog({
   /** DialogContent 附加 className（如全屏对话层内抬高 z）。 */
   contentClassName?: string
 }) {
-  const [opts, setOpts] = React.useState<ConvExportOptsState>(DEFAULT_OPTS)
+  const [opts, setOpts] = useServerState<ConvExportOptsState>(CONV_OPTS_KEY, DEFAULT_OPTS)
   const [checked, setChecked] = React.useState<Set<string>>(new Set())
   const [busy, setBusy] = React.useState(false)
 
@@ -160,23 +138,10 @@ export function ConversationExportDialog({
   const allMessagesRef = React.useRef(allMessages)
   allMessagesRef.current = allMessages
 
-  // 打开时：从 localStorage 读取上次选项；勾选默认全选
+  // 打开时：勾选默认全选（选项本身由 useServerState 直接读写服务端）
   React.useEffect(() => {
-    if (open) {
-      setOpts(loadOpts())
-      setChecked(new Set(allMessagesRef.current.map((m) => m.id)))
-    }
+    if (open) setChecked(new Set(allMessagesRef.current.map((m) => m.id)))
   }, [open])
-
-  // 选项变化 → 持久化（仅在打开时写入，避免初始 DEFAULT_OPTS 覆盖存量）
-  React.useEffect(() => {
-    if (!open) return
-    try {
-      window.localStorage.setItem(CONV_OPTS_KEY, JSON.stringify(opts))
-    } catch {
-      /* 隐私模式忽略 */
-    }
-  }, [open, opts])
 
   const patchOpts = (patch: Partial<ConvExportOptsState>) =>
     setOpts((prev) => ({ ...prev, ...patch }))

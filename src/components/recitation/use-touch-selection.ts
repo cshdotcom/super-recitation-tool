@@ -43,8 +43,6 @@ const HIGHLIGHT_NAME = 'sb-touch-selection'
 /** 手柄拖到容器上下边缘多少 px 内开始自动滚动 */
 const AUTOSCROLL_EDGE = 72
 const AUTOSCROLL_STEP = 14
-/** 一次长按最多取多少字，避免中文一长串全被选中 */
-const MAX_WORD_LEN = 24
 
 type HighlightCtor = new (...ranges: Range[]) => unknown
 interface HighlightRegistry {
@@ -107,7 +105,7 @@ function caretFromPoint(x: number, y: number, root: HTMLElement): Boundary | nul
   return { node, offset }
 }
 
-/** 取词：字母/数字/CJK 连串，遇空白与标点断开，超长截断。 */
+/** 取词：字母/数字/CJK 连串，遇空白与标点断开，长度不设上限。 */
 function expandToken(node: Text, offset: number): { start: number; end: number } {
   const data = node.data
   const len = data.length
@@ -117,8 +115,8 @@ function expandToken(node: Text, offset: number): { start: number; end: number }
   if (!isWord(data[idx]) && idx > 0 && isWord(data[idx - 1])) idx -= 1
   let start = idx
   let end = idx + 1
-  while (start > 0 && isWord(data[start - 1]) && end - start < MAX_WORD_LEN) start -= 1
-  while (end < len && isWord(data[end]) && end - start < MAX_WORD_LEN) end += 1
+  while (start > 0 && isWord(data[start - 1])) start -= 1
+  while (end < len && isWord(data[end])) end += 1
   return { start, end }
 }
 

@@ -83,6 +83,7 @@ import {
   supportsCustomHighlight,
   useTouchTextSelection,
 } from '@/components/recitation/use-touch-selection'
+import { useServerState } from '@/lib/use-server-state'
 import { cn } from '@/lib/utils'
 import type {
   ChatMessage,
@@ -613,8 +614,6 @@ interface SelectionToolbarProps {
 const SEL_MENU_W = 176
 const SEL_MENU_H = 5 * 40 + 12
 const SEL_MENU_GAP = 56
-/** 浮层拖动偏移的记忆 key（localStorage，跨会话） */
-const SEL_MENU_DRAG_KEY = 'sb:chat-selmenu-offset'
 const SEL_BAR_H = 46
 const SEL_BAR_GAP = 10
 /** 触屏长按取词延时：短于系统长按（~500ms），抢在系统菜单之前。 */
@@ -674,9 +673,22 @@ function SelectionToolbar({
   const msgMenuRef = React.useRef<MessageMenuState | null>(null)
 
   const engine = useTouchTextSelection(containerRef, engineOn && !disabled)
-  /** 浮层被手指拖开的偏移（跨会话记忆，避免总挡住选区/手柄）。 */
-  const [menuOff, setMenuOff] = React.useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 })
-  const menuDragRef = React.useRef<{ px: number; py: number; dx: number; dy: number } | null>(null)
+  /** 浮层被手指拖开的偏移：存服务端 /api/state（换设备也在），localStorage 只做镜像。 */
+  const [selOff, setSelOff] = useServerState<{ dx: number; dy: number }>('chat:selmenu-offset', {
+    dx: 0,
+    dy: 0,
+  })
+  const [msgOff, setMsgOff] = useServerState<{ dx: number; dy: number }>('chat:msgmenu-offset', {
+    dx: 0,
+    dy: 0,
+  })
+  const menuDragRef = React.useRef<{
+    px: number
+    py: number
+    dx: number
+    dy: number
+    target: 'sel' | 'msg'
+  } | null>(null)
   /** effect 里读最新引擎状态，避免把 engine 放进依赖导致反复重订阅。 */
   const engineRef = React.useRef(engine)
 
@@ -687,31 +699,8 @@ function SelectionToolbar({
     engineRef.current = engine
   })
 
-  // 触屏判定 + 内核能力探测（只在挂载后跑，避免 SSR 不一致）
-  React.useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(SEL_MENU_DRAG_KEY)
-      if (raw) {
-        const p = JSON.parse(raw) as { dx?: number; dy?: number }
-        if (typeof p.dx === 'number' && typeof p.dy === 'number') {
-          setMenuOff({ dx: p.dx, dy: p.dy })
-        }
-      }
-    } catch {
-      /* 存储不可用忽略 */
-    }
-  }, [])
-
-  const saveMenuOff = React.useCallback((next: { dx: number; dy: number }) => {
-    setMenuOff(next)
-    try {
-      window.localStorage.setItem(SEL_MENU_DRAG_KEY, JSON.stringify(next))
-    } catch {
-      /* 忽略 */
-    }
-  }, [])
-
-  const beginMenuDrag = (e: React.PointerEvent) => {
+  // 拖动浮层：选中菜单与长按消息菜单各自记忆偏移
+  const beginMenuDrag = (target: 'sel' | 'msg') => (e: React.PointerEvent) => {
     e.preventDefault()
     e.stopPropagation()
     try {
@@ -719,13 +708,16 @@ function SelectionToolbar({
     } catch {
       /* 忽略 */
     }
-    menuDragRef.current = { px: e.clientX, py: e.clientY, dx: menuOff.dx, dy: menuOff.dy }
+    const base = target === 'sel' ? selOff : msgOff
+    menuDragRef.current = { px: e.clientX, py: e.clientY, dx: base.dx, dy: base.dy, target }
   }
   const moveMenuDrag = (e: React.PointerEvent) => {
     const d = menuDragRef.current
     if (!d) return
     e.preventDefault()
-    saveMenuOff({ dx: d.dx + (e.clientX - d.px), dy: d.dy + (e.clientY - d.py) })
+    const next = { dx: d.dx + (e.clientX - d.px), dy: d.dy + (e.clientY - d.py) }
+    if (d.target === 'sel') setSelOff(next)
+    else setMsgOff(next)
   }
   const endMenuDrag = (e: React.PointerEvent) => {
     if (!menuDragRef.current) return
@@ -1164,8 +1156,8 @@ function SelectionToolbar({
   /** 触屏自研选区 → 浮层视图（与桌面共用同一套菜单）。 */
   const touchSel = engine.sel
   const clampMenu = (p: { top: number; left: number }) => ({
-    top: Math.max(VIEWPORT_INSET, Math.min(p.top + menuOff.dy, window.innerHeight - SEL_MENU_H - VIEWPORT_INSET)),
-    left: Math.max(VIEWPORT_INSET, Math.min(p.left + menuOff.dx, window.innerWidth - SEL_MENU_W - VIEWPORT_INSET)),
+    top: Math.max(VIEWPORT_INSET, Math.min(p.top + selOff.dy, window.innerHeight - SEL_MENU_H - VIEWPORT_INSET)),
+    left: Math.max(VIEWPORT_INSET, Math.min(p.left + selOff.dx, window.innerWidth - SEL_MENU_W - VIEWPORT_INSET)),
   })
   const selView: SelectionBarState | null = touchSel
     ? {
@@ -1224,7 +1216,19 @@ function SelectionToolbar({
       ]
     : []
 
-  const activeMenu = selView ? { top: selView.top, left: selView.left } : msgMenu ? { top: msgMenu.top, left: msgMenu.left } : null
+  const msgMenuPos = msgMenu
+    ? {
+        top: Math.max(
+          VIEWPORT_INSET,
+          Math.min(msgMenu.top + msgOff.dy, window.innerHeight - SEL_MENU_H - VIEWPORT_INSET),
+        ),
+        left: Math.max(
+          VIEWPORT_INSET,
+          Math.min(msgMenu.left + msgOff.dx, window.innerWidth - SEL_MENU_W - VIEWPORT_INSET),
+        ),
+      }
+    : null
+  const activeMenu = selView ? { top: selView.top, left: selView.left } : msgMenuPos
 
   const menuItems = selView
     ? selActions
@@ -1291,7 +1295,7 @@ function SelectionToolbar({
             role="presentation"
             aria-hidden="true"
             className="mb-1 flex h-4 cursor-grab touch-none items-center justify-center rounded-lg bg-white/5 active:cursor-grabbing"
-            onPointerDown={beginMenuDrag}
+            onPointerDown={beginMenuDrag(selView ? 'sel' : 'msg')}
             onPointerMove={moveMenuDrag}
             onPointerUp={endMenuDrag}
             onPointerCancel={endMenuDrag}
