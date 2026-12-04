@@ -74,3 +74,7 @@ server.log
 
 # sandbox tests
 /tests/
+
+# local sqlite dev database
+prisma/dev.db
+prisma/dev.db-journal

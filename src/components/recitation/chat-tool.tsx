@@ -312,6 +312,14 @@ function splitAskSegments(content: string): AskSegment[] {
   return segs
 }
 
+/**
+ * 复制/导出用的正文：去掉 <thinking> 思考块。
+ * 只影响落到剪贴板/文件的内容，界面上「💭 思考过程」折叠块照常显示。
+ */
+function stripThinkingForCopy(raw: string): string {
+  return splitThinking(raw).body.trim()
+}
+
 /** 拆出 AI 回复开头的 <thinking>…</thinking> 自我思考块（容错未闭合）。 */
 function splitThinking(raw: string): { thinking: string; body: string } {
   const closed = raw.match(/<thinking>([\s\S]*?)<\/thinking>/i)
@@ -609,35 +617,6 @@ const VIEWPORT_INSET = 8
 
 /** 选择条按钮（≥36px 触控高度，图标 + 文字）。
  *  onMouseDown preventDefault 防止点按钮时选区被清空（按钮级，不影响外层）。 */
-function SelectionToolbarButton({
-  label,
-  active,
-  onClick,
-  children,
-}: {
-  label: string
-  active?: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      onMouseDown={(e) => e.preventDefault()}
-      className={cn(
-        'flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-medium transition-colors',
-        active
-          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-          : 'text-foreground/85 hover:bg-accent hover:text-foreground',
-      )}
-    >
-      <span className="flex size-3.5 shrink-0 items-center justify-center">{children}</span>
-      {label}
-    </button>
-  )
-}
-
 /**
  * 消息区自定义文本选择菜单 + 消息长按/右键菜单（portal 到 body，z-[92]）。
  *
@@ -663,13 +642,16 @@ function SelectionToolbar({
   const [sel, setSel] = React.useState<SelectionBarState | null>(null)
   const [msgMenu, setMsgMenu] = React.useState<MessageMenuState | null>(null)
   const [mounted, setMounted] = React.useState(false)
-  const barRef = React.useRef<HTMLDivElement | null>(null)
   const menuRef = React.useRef<HTMLDivElement | null>(null)
   const checkTimerRef = React.useRef<number | null>(null)
   const pressTimerRef = React.useRef<number | null>(null)
   const pressStartRef = React.useRef<{ x: number; y: number } | null>(null)
   const coarseRef = React.useRef(false)
   const suppressClickUntilRef = React.useRef(0)
+  /** 手指/鼠标按在浮层按钮上的时间窗：期间不因选区塌陷、滚动而收起浮层。
+   *  （移动端点按钮会先让系统选区塌陷 → selectionchange → 220ms 后浮层消失，
+   *    点的动作就丢了，这是「两个菜单都点不动」的根因） */
+  const tbGuardUntilRef = React.useRef(0)
   /** 超时/事件闭包里需要读取的最新 props 与浮层状态（effect 镜像，避免渲染期写 ref）。 */
   const latestRef = React.useRef({ disabled, resolveMessage, canSelectMessages })
   const selRef = React.useRef<SelectionBarState | null>(null)
@@ -798,6 +780,7 @@ function SelectionToolbar({
     }
     // ---- 选区变化：触摸端延迟 300ms（等系统选词/拖动手柄稳定），桌面 80ms ----
     const onSelectionChange = () => {
+      if (Date.now() < tbGuardUntilRef.current) return // 正在点浮层按钮，别抢着收起
       const s = window.getSelection()
       if (s && !s.isCollapsed && s.rangeCount > 0) {
         clearPress() // 有选区 → 长按菜单让位
@@ -816,8 +799,12 @@ function SelectionToolbar({
       if (coarseRef.current) scheduleCheck(300)
     }
     // ---- 滚动 / 缩放：收起浮层（浮层无遮罩，本身不阻挡滚动） ----
-    const onScrollOrResize = () => {
-      if (selRef.current || msgMenuRef.current) hideAll()
+    const onScrollOrResize = (e?: Event) => {
+      if (Date.now() < tbGuardUntilRef.current) return
+      if (!selRef.current && !msgMenuRef.current) return
+      // 浮层内部的横向滚动不算，只有消息区/页面真的滚了才收起
+      if (e && e.target instanceof Element && e.target.closest('[data-toolbar-root]')) return
+      hideAll()
     }
     // ---- Esc：收起浮层（捕获 + 阻断，全屏模式下先收菜单不退出全屏） ----
     const onKey = (e: KeyboardEvent) => {
@@ -899,6 +886,12 @@ function SelectionToolbar({
     }
     // ---- 消息菜单打开时：点菜单外任意处收起（选区条 barRef 也豁免，避免两者短暂并存时误关） ----
     const onDocPointerDown = (e: PointerEvent) => {
+      const t0 = e.target
+      // 按在浮层（bar / menu）上：锁定 700ms，等 click 落地
+      if (t0 instanceof Element && t0.closest('[data-toolbar-root]')) {
+        tbGuardUntilRef.current = Date.now() + 700
+        return
+      }
       if (!msgMenuRef.current) return
       const t = e.target
       // 命中浮层（bar / menu）→ 不关闭（用 closest 兼容 ref 时序与子元素）
@@ -922,7 +915,10 @@ function SelectionToolbar({
     document.addEventListener('selectionchange', onSelectionChange)
     document.addEventListener('mouseup', onMouseUp)
     document.addEventListener('touchend', onTouchEnd, { passive: true })
-    window.addEventListener('scroll', onScrollOrResize, true)
+    // 只监听消息区滚动 + 窗口 resize；原先 window 捕获任何滚动都收起，
+    // 手指刚按下按钮时页面轻微回弹就把浮层关了，点击随之丢失。
+    const scrollHost = containerRef.current
+    scrollHost?.addEventListener('scroll', onScrollOrResize, { passive: true })
     window.addEventListener('resize', onScrollOrResize)
     window.addEventListener('keydown', onKey, true)
     document.addEventListener('pointerdown', onPointerDown)
@@ -938,7 +934,7 @@ function SelectionToolbar({
       document.removeEventListener('selectionchange', onSelectionChange)
       document.removeEventListener('mouseup', onMouseUp)
       document.removeEventListener('touchend', onTouchEnd)
-      window.removeEventListener('scroll', onScrollOrResize, true)
+      scrollHost?.removeEventListener('scroll', onScrollOrResize)
       window.removeEventListener('resize', onScrollOrResize)
       window.removeEventListener('keydown', onKey, true)
       document.removeEventListener('pointerdown', onPointerDown)
@@ -950,18 +946,6 @@ function SelectionToolbar({
       document.removeEventListener('click', onClickCapture, true)
     }
   }, [readSelection, containerRef])
-
-  // 浮动条实际宽度超出视口时左移收回（宽度随内容自适应，估算值可能偏小）
-  React.useEffect(() => {
-    if (!sel) return
-    const bar = barRef.current
-    if (!bar) return
-    const w = bar.getBoundingClientRect().width
-    const maxLeft = window.innerWidth - w - VIEWPORT_INSET
-    if (sel.left > maxLeft) {
-      setSel((prev) => (prev ? { ...prev, left: Math.max(VIEWPORT_INSET, maxLeft) } : prev))
-    }
-  }, [sel])
 
   /** 收起全部浮层并清除系统选区。 */
   const closeAll = () => {
@@ -1028,96 +1012,106 @@ function SelectionToolbar({
       ]
     : []
 
-  return createPortal(
-    <>
-      {/* 选择浮动条：朗读 / 复制 / 追问 / 划重点 / 取消（可横向滚动） */}
-      {sel && (
-        <div
-          ref={barRef}
-          data-toolbar-root="bar"
-          role="toolbar"
-          aria-label="选中文字操作"
-          className="fixed z-[92] max-w-[calc(100vw-1rem)] animate-in fade-in slide-in-from-bottom-1 duration-150"
-          style={{ top: sel.top, left: sel.left }}
-        >
-          <div className="flex items-center gap-0.5 overflow-x-auto rounded-2xl border border-border/70 bg-popover/95 p-1 shadow-xl backdrop-blur [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <SelectionToolbarButton
-              label={reading ? '停止' : '朗读'}
-              active={reading}
-              onClick={() => (reading ? onStopSpeak() : onSpeak(sel.text))}
-            >
-              {reading ? (
-                <Pause className="size-3.5" strokeWidth={2} />
-              ) : (
-                <Volume2 className="size-3.5" strokeWidth={1.75} />
-              )}
-            </SelectionToolbarButton>
-            <SelectionToolbarButton
-              label="复制"
-              onClick={() => {
-                void copySelection(sel.text, false)
-                closeAll()
-              }}
-            >
-              <Copy className="size-3.5" strokeWidth={1.75} />
-            </SelectionToolbarButton>
-            <SelectionToolbarButton
-              label="追问"
-              onClick={() => {
-                onFollowup(sel.text)
-                closeAll()
-              }}
-            >
-              <MessageCircleQuestion className="size-3.5" strokeWidth={1.75} />
-            </SelectionToolbarButton>
-            <SelectionToolbarButton
-              label="划重点"
-              onClick={() => {
-                void copySelection(sel.text, true)
-                closeAll()
-              }}
-            >
-              <Highlighter className="size-3.5" strokeWidth={1.75} />
-            </SelectionToolbarButton>
-            <SelectionToolbarButton label="取消" onClick={closeAll}>
-              <X className="size-3.5" strokeWidth={1.75} />
-            </SelectionToolbarButton>
-          </div>
-        </div>
-      )}
+  /** 选中文字时的动作（与消息菜单共用同一套 UI，不再出来两条重复的条）。 */
+  const selActions: Array<{
+    key: string
+    label: string
+    icon: React.ReactNode
+    danger?: boolean
+    onClick: () => void
+  }> = sel
+    ? [
+        {
+          key: 'sel-speak',
+          label: reading ? '停止朗读' : '朗读选中',
+          icon: reading ? (
+            <Pause className="size-4" strokeWidth={2} />
+          ) : (
+            <Volume2 className="size-4" strokeWidth={1.75} />
+          ),
+          onClick: () => (reading ? onStopSpeak() : onSpeak(sel.text)),
+        },
+        {
+          key: 'sel-copy',
+          label: '复制',
+          icon: <Copy className="size-4" strokeWidth={1.75} />,
+          onClick: () => {
+            void copySelection(sel.text, false)
+            closeAll()
+          },
+        },
+        {
+          key: 'sel-hl',
+          label: '划重点',
+          icon: <Highlighter className="size-4" strokeWidth={1.75} />,
+          onClick: () => {
+            void copySelection(sel.text, true)
+            closeAll()
+          },
+        },
+        {
+          key: 'sel-fu',
+          label: '追问',
+          icon: <MessageCircleQuestion className="size-4" strokeWidth={1.75} />,
+          onClick: () => {
+            onFollowup(sel.text)
+            closeAll()
+          },
+        },
+        { key: 'sel-cancel', label: '取消', icon: <X className="size-4" strokeWidth={1.75} />, onClick: closeAll },
+      ]
+    : []
 
-      {/* 消息长按/右键菜单：朗读 / 复制 / 引用追问 / 多选 / 删除 */}
-      {msgMenu && (
-        <div
-          ref={menuRef}
-          data-toolbar-root="menu"
-          role="menu"
-          aria-label="消息操作"
-          className="fixed z-[92] w-44 animate-in fade-in zoom-in-95 duration-150 rounded-2xl border border-white/10 bg-zinc-900/95 p-1.5 text-white shadow-2xl backdrop-blur"
-          style={{ top: msgMenu.top, left: msgMenu.left }}
+  const activeMenu = sel ? { top: sel.top, left: sel.left } : msgMenu ? { top: msgMenu.top, left: msgMenu.left } : null
+
+  const menuItems = sel
+    ? selActions
+    : msgMenu
+      ? msgActions.map((a) => ({
+          key: a.key as string,
+          label: a.label,
+          icon: a.icon,
+          danger: a.danger,
+          onClick: () => {
+            const m = msgMenu.msg
+            setMsgMenu(null)
+            onMessageAction(a.key, m)
+          },
+        }))
+      : []
+
+  if (!activeMenu || menuItems.length === 0) return null
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      data-toolbar-root="menu"
+      role="menu"
+      aria-label="操作"
+      className="fixed z-[93] w-44 animate-in fade-in zoom-in-95 duration-150 rounded-2xl border border-white/10 bg-zinc-900/95 p-1.5 text-white shadow-2xl backdrop-blur pointer-events-auto"
+      style={activeMenu}
+    >
+      {menuItems.map((a) => (
+        <button
+          key={a.key}
+          type="button"
+          role="menuitem"
+          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={() => {
+            // 保住 700ms 的点击窗口，系统选区塌陷也不收浮层
+            tbGuardUntilRef.current = Date.now() + 700
+          }}
+          onClick={a.onClick}
+          className={cn(
+            'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors',
+            a.danger ? 'text-red-400 hover:bg-red-500/15' : 'text-zinc-100 hover:bg-white/10',
+          )}
         >
-          {msgActions.map((a) => (
-            <button
-              key={a.key}
-              type="button"
-              role="menuitem"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setMsgMenu(null)
-                onMessageAction(a.key, msgMenu.msg)
-              }}
-              className={cn(
-                'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors',
-                a.danger ? 'text-red-400 hover:bg-red-500/15' : 'text-zinc-100 hover:bg-white/10',
-              )}
-            >
-              <span className="flex size-4 shrink-0 items-center justify-center">{a.icon}</span>
-              <span className="truncate">{a.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </>,
+          <span className="flex size-4 shrink-0 items-center justify-center">{a.icon}</span>
+          <span className="truncate">{a.label}</span>
+        </button>
+      ))}
+    </div>,
     document.body,
   )
 }
@@ -2017,7 +2011,8 @@ export function ChatTool({
 
   const copyReply = async (m: UIMessage) => {
     try {
-      await navigator.clipboard.writeText(m.content)
+      // 复制只给正文：<thinking> 块属于内部草稿，不进剪贴板
+      await navigator.clipboard.writeText(stripThinkingForCopy(m.content))
       setCopiedId(m.id)
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
       copyTimerRef.current = setTimeout(() => setCopiedId(null), 1600)
@@ -2160,7 +2155,7 @@ export function ChatTool({
               {
                 id: same.id,
                 role: same.role,
-                content: same.content,
+                content: stripThinkingForCopy(same.content),
                 ...(same.images && same.images.length > 0 ? { images: same.images } : {}),
                 ...(same.createdAt ? { createdAt: same.createdAt } : {}),
               },
@@ -2239,7 +2234,7 @@ export function ChatTool({
         picked.map((m) => ({
           id: m.id,
           role: m.role,
-          content: m.content,
+          content: stripThinkingForCopy(m.content),
           ...(m.images && m.images.length > 0 ? { images: m.images } : {}),
         })),
         { includeImages: false, mdMode: 'source' },
@@ -2287,7 +2282,7 @@ export function ChatTool({
       list.map((m) => ({
         id: m.id,
         role: m.role,
-        content: m.content,
+        content: stripThinkingForCopy(m.content),
         ...(m.images && m.images.length > 0 ? { images: m.images } : {}),
       })),
     )
@@ -2908,7 +2903,7 @@ export function ChatTool({
       >
         <div className="flex flex-col gap-3 p-1">
           {messages.length > 0 && (
-            <div className="flex justify-end">
+            <div className="flex justify-end -mb-1">
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <button
@@ -3031,7 +3026,8 @@ export function ChatTool({
                         <RichContent
                           key={i}
                           content={seg.value}
-                          className="max-w-[85%] rounded-2xl rounded-bl-sm bg-muted px-3 py-2"
+                          /* w-fit：气泡按内容收边，短回复不再撑满 85% 留一大片空白 */
+                          className="w-fit max-w-[85%] rounded-2xl rounded-bl-sm bg-muted px-3 py-2"
                         />
                       ) : null,
                     )}
