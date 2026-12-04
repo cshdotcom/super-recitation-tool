@@ -119,7 +119,13 @@ export async function PATCH(req: NextRequest) {
     }
     // 全局默认 TTS 音色/倍速（per-context voicePrefs 未设置时回退到此）
     if (typeof body?.ttsVoice === 'string') {
-      data.ttsVoice = body.ttsVoice
+      data.ttsVoice = body.ttsVoice.slice(0, 120)
+    }
+    if (typeof body?.ttsVoiceLabel === 'string') {
+      data.ttsVoiceLabel = body.ttsVoiceLabel.slice(0, 60)
+    }
+    if (typeof body?.ttsVoiceURI === 'string') {
+      data.ttsVoiceURI = body.ttsVoiceURI.slice(0, 200)
     }
     if (typeof body?.ttsSpeed === 'number' && Number.isFinite(body.ttsSpeed)) {
       // 0.5-3，与 clampSpeed 一致

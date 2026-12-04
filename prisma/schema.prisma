@@ -107,6 +107,9 @@ model Settings {
   // ttsVoice: z-ai 音色名（tongtong/chuichui/...）或 custom 音色 id；空 = 默认童童。
   // ttsSpeed: 0.5-3 倍速（默认 1）。
   ttsVoice    String?
+  // 音色显示名（手动输入的内置列表之外的音色用）与系统语音 voiceURI
+  ttsVoiceLabel String?
+  ttsVoiceURI   String?
   ttsSpeed    Float?
   // ASR provider: zai | custom(OpenAI 兼容 /audio/transcriptions) | browser(SpeechRecognition)
   asrProvider String  @default("zai")

@@ -35,6 +35,7 @@ import { toast } from 'sonner'
 
 import type { SettingsData, VoiceProvider } from '@/lib/types'
 import { TTS_VOICES } from '@/lib/types'
+import { pickVoice, useBrowserVoices } from '@/components/recitation/voice-detect'
 import { clampSpeed, SPEED_OPTIONS, saveVoicePref } from '@/lib/voice-prefs'
 import { splitSentences } from '@/lib/sentences'
 import { useLocalStorage } from '@/lib/use-local-storage'
@@ -210,34 +211,6 @@ function splitSpeechChunks(text: string, maxLen = MAX_CHUNK_LEN): string[] {
   }
   push()
   return chunks
-}
-
-/** zh voices first, then alphabetical — stable & readable list. */
-function sortVoices(a: SpeechSynthesisVoice, b: SpeechSynthesisVoice): number {
-  const az = a.lang.toLowerCase().startsWith('zh') ? 0 : 1
-  const bz = b.lang.toLowerCase().startsWith('zh') ? 0 : 1
-  if (az !== bz) return az - bz
-  return a.name.localeCompare(b.name)
-}
-
-/** Load system speechSynthesis voices (SSR-safe, refreshes on voiceschanged). */
-function useBrowserVoices(active: boolean): SpeechSynthesisVoice[] {
-  const [voices, setVoices] = React.useState<SpeechSynthesisVoice[]>([])
-  React.useEffect(() => {
-    if (!active) return
-    const synth = window.speechSynthesis
-    if (!synth) return
-    const load = () => {
-      const vs = synth.getVoices()
-      if (vs.length > 0) setVoices([...vs].sort(sortVoices))
-    }
-    load()
-    synth.addEventListener('voiceschanged', load)
-    return () => {
-      synth.removeEventListener('voiceschanged', load)
-    }
-  }, [active])
-  return voices
 }
 
 function formatMMSS(totalSeconds: number): string {
@@ -450,12 +423,9 @@ export function TtsPlayer({
     if (seeded?.provider === 'zai' && seeded.voice && TTS_VOICES.some((v) => v.value === seeded.voice)) {
       return seeded.voice
     }
-    // 2) 全局 settings.ttsVoice（用户在「设置 → 默认全局配置」里指定）
-    if (
-      settings.ttsProvider !== 'browser' &&
-      settings.ttsVoice &&
-      TTS_VOICES.some((v) => v.value === settings.ttsVoice)
-    ) {
+    // 2) 全局 settings.ttsVoice（用户在「设置 → 默认全局配置」里指定；
+    //    支持手动输入的内置列表之外的音色 id）
+    if (settings.ttsProvider !== 'browser' && settings.ttsVoice) {
       return settings.ttsVoice
     }
     // 3) 默认童童 AI 音色
@@ -467,7 +437,7 @@ export function TtsPlayer({
   const [voiceURI, setVoiceURI] = React.useState<string>(
     () => (seeded?.provider === 'browser' ? seeded.voiceURI ?? '' : ''),
   )
-  const voices = useBrowserVoices(provider === 'browser')
+  const { voices } = useBrowserVoices(provider === 'browser')
   const [speaking, setSpeaking] = React.useState(false)
   const speechGenRef = React.useRef(0)
 
@@ -882,6 +852,14 @@ export function TtsPlayer({
     if (provider !== 'browser') return
     if (voices.length === 0) return
     if (voiceURI && voices.some((v) => v.voiceURI === voiceURI)) return
+    // 全局设置里手动指定 / 识别出的系统语音优先（voiceURI 或语音名都认）
+    const globalVoice =
+      pickVoice(voices, settings.ttsVoiceURI) ?? pickVoice(voices, settings.ttsVoiceLabel)
+    if (globalVoice) {
+      voiceURIRef.current = globalVoice.voiceURI
+      setVoiceURI(globalVoice.voiceURI)
+      return
+    }
     const zh = voices.find((v) => v.lang.toLowerCase().startsWith('zh'))
     const next = (zh ?? voices[0]).voiceURI
     voiceURIRef.current = next
@@ -2179,6 +2157,8 @@ function PronSheet({
 export interface QuickTtsPref {
   provider: VoiceProvider
   voice: string
+  /** 手动音色的显示名（内置列表之外的 id 用） */
+  label?: string
   speed: number
   voiceURI?: string
 }
@@ -2199,19 +2179,19 @@ function seedQuickPref(context: string, settings: SettingsData | null): QuickTts
       : ''
   const voice =
     provider === 'zai'
-      ? p?.voice && TTS_VOICES.some((v) => v.value === p.voice)
+      ? p?.voice && (TTS_VOICES.some((v) => v.value === p.voice) || p.label)
         ? p.voice
-        : globalVoice && TTS_VOICES.some((v) => v.value === globalVoice)
-          ? globalVoice
-          : 'tongtong'
+        : globalVoice || 'tongtong'
       : provider === 'custom'
-        ? p?.voice ?? globalVoice ?? ''
+        ? p?.voice || globalVoice || ''
         : ''
   return {
     provider,
     voice,
+    label: p?.label ?? (provider === 'custom' ? settings?.ttsVoiceLabel ?? '' : ''),
     speed: clampSpeed(p?.speed ?? settings?.ttsSpeed ?? 1),
-    voiceURI: provider === 'browser' ? p?.voiceURI ?? '' : undefined,
+    voiceURI:
+      provider === 'browser' ? p?.voiceURI ?? settings?.ttsVoiceURI ?? '' : undefined,
   }
 }
 
@@ -2252,7 +2232,7 @@ export function useQuickTts(context: string, settings: SettingsData | null): Qui
     setPrefState(seedQuickPref(context, settings))
   }, [settings, context])
 
-  const browserVoices = useBrowserVoices(pref.provider === 'browser')
+  const { voices: browserVoices } = useBrowserVoices(pref.provider === 'browser')
 
   // 发音规则：懒加载全局规则，speak 前应用。
   React.useEffect(() => {
@@ -2405,16 +2385,20 @@ export function VoiceSpeedBar({
   className,
 }: VoiceSpeedBarProps) {
   const [open, setOpen] = React.useState(false)
-  const voices = useBrowserVoices(pref.provider === 'browser' || open)
+  const { voices } = useBrowserVoices(pref.provider === 'browser' || open)
   const [saving, setSaving] = React.useState(false)
 
   const voiceShortLabel =
     pref.provider === 'zai'
-      ? TTS_VOICES.find((v) => v.value === pref.voice)?.label.split('·')[0]?.trim() ??
-        'AI音色'
+      ? (TTS_VOICES.find((v) => v.value === pref.voice)?.label.split('·')[0]?.trim() ??
+        pref.label?.trim() ??
+        pref.voice.trim() ??
+        'AI音色')
       : pref.provider === 'custom'
-        ? pref.voice.trim() || '自定义音色'
-        : voices.find((v) => v.voiceURI === pref.voiceURI)?.name ?? '系统语音'
+        ? pref.label?.trim() || pref.voice.trim() || '自定义音色'
+        : voices.find((v) => v.voiceURI === pref.voiceURI)?.name ??
+          pref.label?.trim() ??
+          '系统语音'
 
   const handleSaveDefault = async () => {
     setSaving(true)
@@ -2422,6 +2406,7 @@ export function VoiceSpeedBar({
       tts: {
         provider: pref.provider,
         voice: pref.provider === 'browser' ? '' : pref.voice.trim(),
+        ...(pref.provider === 'browser' ? {} : { label: pref.label?.trim() || undefined }),
         speed: pref.speed,
         ...(pref.provider === 'browser' ? { voiceURI: pref.voiceURI } : {}),
       },
@@ -2472,12 +2457,18 @@ export function VoiceSpeedBar({
 
       {pref.provider === 'custom' && (
         <div className="flex flex-col gap-1.5">
-          <Label className="text-xs text-muted-foreground">音色</Label>
+          <Label className="text-xs text-muted-foreground">音色 ID</Label>
           <Input
             value={pref.voice}
             onChange={(e) => onChange({ ...pref, voice: e.target.value })}
             placeholder="音色名，如 alloy / nova"
             className="h-9"
+          />
+          <Input
+            value={pref.label ?? ''}
+            onChange={(e) => onChange({ ...pref, label: e.target.value })}
+            placeholder="显示名称（可选），如 小晓"
+            className="h-8"
           />
         </div>
       )}
@@ -2708,7 +2699,7 @@ export function SelectionReadPlayer({
   const audioRef = React.useRef<HTMLAudioElement | null>(null)
   const urlRef = React.useRef<string | null>(null)
   const genRef = React.useRef(0)
-  const voices = useBrowserVoices(active)
+  const { voices } = useBrowserVoices(active)
   const voicesRef = React.useRef(voices)
   React.useEffect(() => {
     voicesRef.current = voices

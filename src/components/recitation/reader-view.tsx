@@ -201,7 +201,7 @@ function ttsEngineLabel(settings: SettingsData): string {
   if (provider === 'browser') return '系统语音'
   const voice = pref?.voice ?? settings?.ttsVoice
   const match = voice ? TTS_VOICES.find((v) => v.value === voice) : undefined
-  const name = match?.label.split('·')[0]?.trim()
+  const name = match?.label.split('·')[0]?.trim() || pref?.label?.trim() || settings?.ttsVoiceLabel
   return name ? `AI 音色 · ${name}` : 'AI 音色（童童等）'
 }
 

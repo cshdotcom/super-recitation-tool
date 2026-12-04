@@ -31,6 +31,8 @@ export function parseSettings(row: {
   ttsApiKey?: string | null
   ttsModel?: string | null
   ttsVoice?: string | null
+  ttsVoiceLabel?: string | null
+  ttsVoiceURI?: string | null
   ttsSpeed?: number | null
   asrProvider?: string | null
   asrBaseURL?: string | null
@@ -100,6 +102,10 @@ export function parseSettings(row: {
     // 只接受 TTS_VOICES 里的有效值，否则空串 → 播放器回退到默认童童。
     ttsVoice:
       typeof row?.ttsVoice === 'string' && row.ttsVoice ? row.ttsVoice : '',
+    ttsVoiceLabel:
+      typeof row?.ttsVoiceLabel === 'string' && row.ttsVoiceLabel ? row.ttsVoiceLabel : '',
+    ttsVoiceURI:
+      typeof row?.ttsVoiceURI === 'string' && row.ttsVoiceURI ? row.ttsVoiceURI : '',
     ttsSpeed:
       typeof row?.ttsSpeed === 'number' && Number.isFinite(row.ttsSpeed)
         ? Math.min(3, Math.max(0.5, row.ttsSpeed))

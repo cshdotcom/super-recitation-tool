@@ -215,8 +215,10 @@ export const THEME_OPTIONS: { value: ThemeName | 'system'; label: string }[] = [
 /** Voice/rate defaults for one context (朗读/背书酱/督背/问问/出题...). */
 export interface VoicePrefTTS {
   provider: VoiceProvider
-  /** z-ai voice name or OpenAI voice id */
+  /** z-ai voice name or OpenAI voice id（也可填任意第三方音色 id） */
   voice: string
+  /** 音色显示名：手动输入未知音色时用来替代 id 展示（可选） */
+  label?: string
   /** playback speed 0.5 - 3 */
   speed: number
   /** browser speechSynthesis voiceURI (browser provider only) */
@@ -264,6 +266,10 @@ export interface SettingsData {
   ttsModel: string
   /** 全局默认 TTS 音色（per-context voicePrefs 未设置时回退；空 = 童童 tongtong） */
   ttsVoice: string
+  /** 全局默认音色的显示名（手动输入的音色 id 不在内置列表时使用） */
+  ttsVoiceLabel: string
+  /** 全局默认系统语音（browser 引擎的 voiceURI；空 = 自动挑第一个中文语音） */
+  ttsVoiceURI: string
   /** 全局默认 TTS 倍速 0.5-3（per-context 未设置时回退；默认 1） */
   ttsSpeed: number
   asrProvider: VoiceProvider

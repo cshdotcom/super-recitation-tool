@@ -16,6 +16,8 @@ import {
   Loader2,
   Mic,
   Palette,
+  Play,
+  RefreshCw,
   Sparkles,
   Star,
   Trash2,
@@ -23,6 +25,8 @@ import {
   Volume2,
 } from 'lucide-react'
 import { toast } from 'sonner'
+
+import { pickVoice, useBrowserVoices } from '@/components/recitation/voice-detect'
 
 import type {
   CardData,
@@ -625,6 +629,10 @@ export function SettingsSheet({
     ttsModel: '',
     // 默认全局配置：z-ai 音色名（tongtong/chuichui/…）或 custom 音色 id；空 = 童童。
     ttsVoice: '',
+    // 手动输入音色时的显示名（内置列表里没有的音色用）
+    ttsVoiceLabel: '',
+    // 系统语音（browser 引擎）的 voiceURI；空 = 自动挑第一个中文语音
+    ttsVoiceURI: '',
     // 默认全局倍速 0.5-3
     ttsSpeed: 1,
     asrProvider: 'zai' as VoiceProvider,
@@ -634,6 +642,9 @@ export function SettingsSheet({
   })
   const [saving, setSaving] = React.useState(false)
   const [savingVoice, setSavingVoice] = React.useState(false)
+  /** 手动输入音色 id/名称（内置列表里没有的音色） */
+  const [voiceManual, setVoiceManual] = React.useState(false)
+  const browserVoices = useBrowserVoices(voiceDraft.ttsProvider === 'browser')
   const [exporting, setExporting] = React.useState(false)
   const [importing, setImporting] = React.useState(false)
   const importInputRef = React.useRef<HTMLInputElement>(null)
@@ -655,12 +666,17 @@ export function SettingsSheet({
         ttsApiKey: settings.ttsApiKey,
         ttsModel: settings.ttsModel,
         ttsVoice: settings.ttsVoice ?? '',
+        ttsVoiceLabel: settings.ttsVoiceLabel ?? '',
+        ttsVoiceURI: settings.ttsVoiceURI ?? '',
         ttsSpeed: clampSpeed(settings.ttsSpeed ?? 1),
         asrProvider: settings.asrProvider,
         asrBaseURL: settings.asrBaseURL,
         asrApiKey: settings.asrApiKey,
         asrModel: settings.asrModel,
       })
+      setVoiceManual(
+        !!settings.ttsVoice && !TTS_VOICES.some((v) => v.value === settings.ttsVoice),
+      )
     }
   }, [open, settings])
 
@@ -678,6 +694,52 @@ export function SettingsSheet({
       toast.success('AI 模型设置已保存')
     } finally {
       setSaving(false)
+    }
+  }
+
+  /** 试听当前（已保存的）引擎配置：系统语音本地播，云端引擎走 /api/tts。 */
+  const handlePreviewVoice = async () => {
+    const sample = '你好，这是当前朗读音色的试听。'
+    try {
+      if (voiceDraft.ttsProvider === 'browser') {
+        const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined
+        if (!synth) {
+          toast.error('当前浏览器不支持系统语音')
+          return
+        }
+        const u = new SpeechSynthesisUtterance(sample)
+        const v = pickVoice(browserVoices.voices, voiceDraft.ttsVoiceURI)
+        if (v) {
+          u.voice = v
+          u.lang = v.lang
+        }
+        u.rate = voiceDraft.ttsSpeed
+        synth.cancel()
+        synth.speak(u)
+        if (!v && browserVoices.status !== 'ready') {
+          toast.info('没匹配到指定语音，已用系统默认语音试听')
+        }
+        return
+      }
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: sample,
+          voice: voiceDraft.ttsVoice.trim() || undefined,
+          speed: voiceDraft.ttsSpeed,
+          provider: voiceDraft.ttsProvider,
+        }),
+      })
+      if (!res.ok) {
+        const e = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(e.error ?? `HTTP ${res.status}`)
+      }
+      const blob = await res.blob()
+      const audio = new Audio(URL.createObjectURL(blob))
+      await audio.play()
+    } catch (err) {
+      toast.error('试听失败：' + (err instanceof Error ? err.message : '未知错误'))
     }
   }
 
@@ -1303,104 +1365,232 @@ export function SettingsSheet({
                   </p>
                 )}
 
-                {/* 默认全局配置 —— 朗读音色/倍速（per-context 未设置时回退到此） */}
-                {voiceDraft.ttsProvider !== 'browser' && (
-                  <div className="mt-4 space-y-3 rounded-xl border border-border/70 bg-muted/30 px-3 py-3">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/80">
-                      <Star className="size-3 text-amber-500" strokeWidth={1.75} />
-                      默认全局配置
-                      <span className="font-normal text-muted-foreground/80">
-                        ·未单独设置的功能跟随此音色/倍速
-                      </span>
-                    </div>
+{/* 默认全局配置 —— 引擎/音色/倍速（per-context 未设置时回退到此） */}
+                <div className="mt-4 space-y-3 rounded-xl border border-border/70 bg-muted/30 px-3 py-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground/80">
+                    <Star className="size-3 text-amber-500" strokeWidth={1.75} />
+                    默认全局配置
+                    <span className="font-normal text-muted-foreground/80">
+                      ·未单独设置的功能跟随此音色/倍速
+                    </span>
+                  </div>
 
-                    {voiceDraft.ttsProvider === 'zai' && (
-                      <div className="space-y-1.5">
+                  {/* z-ai：内置音色列表 ⇄ 手动输入音色 id */}
+                  {voiceDraft.ttsProvider === 'zai' && !voiceManual && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
                         <Label
                           htmlFor="tts-default-voice"
                           className="flex items-center gap-1 text-xs text-muted-foreground"
                         >
                           <AudioLines className="size-3" /> 默认朗读音色
                         </Label>
-                        <Select
-                          value={
-                            TTS_VOICES.some((v) => v.value === voiceDraft.ttsVoice)
-                              ? voiceDraft.ttsVoice
-                              : 'tongtong'
-                          }
-                          onValueChange={(v) =>
-                            setVoiceDraft((d) => ({ ...d, ttsVoice: v }))
-                          }
+                        <button
+                          type="button"
+                          onClick={() => setVoiceManual(true)}
+                          className="text-[11px] text-primary hover:underline"
                         >
-                          <SelectTrigger id="tts-default-voice" className="h-10 rounded-xl">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {TTS_VOICES.map((v) => (
-                              <SelectItem key={v.value} value={v.value}>
-                                {v.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          手动输入
+                        </button>
                       </div>
-                    )}
+                      <Select
+                        value={
+                          TTS_VOICES.some((v) => v.value === voiceDraft.ttsVoice)
+                            ? voiceDraft.ttsVoice
+                            : 'tongtong'
+                        }
+                        onValueChange={(v) =>
+                          setVoiceDraft((d) => ({ ...d, ttsVoice: v, ttsVoiceLabel: '' }))
+                        }
+                      >
+                        <SelectTrigger id="tts-default-voice" className="h-10 rounded-xl">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {TTS_VOICES.map((v) => (
+                            <SelectItem key={v.value} value={v.value}>
+                              {v.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
 
-                    {voiceDraft.ttsProvider === 'custom' && (
-                      <div className="space-y-1.5">
+                  {/* custom 引擎 / z-ai 手动模式：音色 id + 显示名 */}
+                  {(voiceDraft.ttsProvider === 'custom' ||
+                    (voiceDraft.ttsProvider === 'zai' && voiceManual)) && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
                         <Label
                           htmlFor="tts-default-voice-custom"
                           className="flex items-center gap-1 text-xs text-muted-foreground"
                         >
-                          <AudioLines className="size-3" /> 默认朗读音色
+                          <AudioLines className="size-3" /> 音色 ID
                         </Label>
-                        <Input
-                          id="tts-default-voice-custom"
-                          value={voiceDraft.ttsVoice}
-                          onChange={(e) =>
-                            setVoiceDraft((d) => ({ ...d, ttsVoice: e.target.value }))
-                          }
-                          placeholder="音色名，如 alloy / nova"
-                          className="h-10 rounded-xl"
-                        />
+                        {voiceDraft.ttsProvider === 'zai' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVoiceManual(false)
+                              setVoiceDraft((d) => ({
+                                ...d,
+                                ttsVoice: TTS_VOICES.some((v) => v.value === d.ttsVoice)
+                                  ? d.ttsVoice
+                                  : 'tongtong',
+                                ttsVoiceLabel: '',
+                              }))
+                            }}
+                            className="text-[11px] text-primary hover:underline"
+                          >
+                            从列表选择
+                          </button>
+                        )}
                       </div>
-                    )}
+                      <Input
+                        id="tts-default-voice-custom"
+                        value={voiceDraft.ttsVoice}
+                        onChange={(e) =>
+                          setVoiceDraft((d) => ({ ...d, ttsVoice: e.target.value }))
+                        }
+                        placeholder="音色 id，如 alloy / zh-CN-XiaoxiaoNeural / longxiaochun"
+                        className="h-10 rounded-xl"
+                      />
+                      <Input
+                        value={voiceDraft.ttsVoiceLabel}
+                        onChange={(e) =>
+                          setVoiceDraft((d) => ({ ...d, ttsVoiceLabel: e.target.value }))
+                        }
+                        placeholder="显示名称（可选），如 小晓 / 龙小纯"
+                        className="h-9 rounded-xl"
+                      />
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        填服务商文档里的音色标识即可，名称只影响界面显示。
+                      </p>
+                    </div>
+                  )}
 
-                    <div className="space-y-1.5">
-                      <Label className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <Gauge className="size-3" /> 默认朗读倍速
-                      </Label>
-                      <div
-                        className="flex flex-wrap gap-1.5"
-                        role="group"
-                        aria-label="默认朗读倍速"
-                      >
-                        {SPEED_OPTIONS.map((s) => {
-                          const active =
-                            Math.abs(voiceDraft.ttsSpeed - s) < 0.001
-                          return (
-                            <button
-                              key={s}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() =>
-                                setVoiceDraft((d) => ({ ...d, ttsSpeed: s }))
-                              }
-                              className={cn(
-                                'h-8 rounded-full px-2.5 text-xs font-medium tabular-nums transition-colors',
-                                active
-                                  ? 'bg-primary text-primary-foreground'
-                                  : 'border border-border bg-background text-muted-foreground hover:bg-accent',
-                              )}
-                            >
-                              {s}x
-                            </button>
-                          )
-                        })}
+                  {/* browser：自动识别系统语音，识别不到可手填 voiceURI */}
+                  {voiceDraft.ttsProvider === 'browser' && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <Label className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <AudioLines className="size-3" /> 系统语音
+                        </Label>
+                        <button
+                          type="button"
+                          onClick={browserVoices.reload}
+                          className="flex items-center gap-1 text-[11px] text-primary hover:underline"
+                        >
+                          <RefreshCw className="size-3" /> 重新识别
+                        </button>
+                      </div>
+
+                      {browserVoices.status === 'ready' ? (
+                        <Select
+                          value={
+                            pickVoice(browserVoices.voices, voiceDraft.ttsVoiceURI)?.voiceURI ??
+                            browserVoices.voices[0]?.voiceURI ??
+                            ''
+                          }
+                          onValueChange={(v) => {
+                            const picked = browserVoices.voices.find((x) => x.voiceURI === v)
+                            setVoiceDraft((d) => ({
+                              ...d,
+                              ttsVoiceURI: v,
+                              ttsVoiceLabel: picked?.name ?? '',
+                            }))
+                          }}
+                        >
+                          <SelectTrigger className="h-10 rounded-xl">
+                            <SelectValue placeholder="选择系统语音" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {browserVoices.voices.map((v) => (
+                              <SelectItem key={v.voiceURI} value={v.voiceURI}>
+                                {v.name} ({v.lang})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <div className="rounded-xl bg-background px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                          {browserVoices.status === 'loading' &&
+                            '正在识别系统语音…首次进入可能要碰一下页面才会加载。'}
+                          {browserVoices.status === 'unsupported' &&
+                            '当前浏览器不支持系统语音，可在下面手动填写 voiceURI，或换用 AI 云端音色。'}
+                          {browserVoices.status === 'empty' &&
+                            '没识别到系统语音（常见于精简版 WebView），可在下面手动填写。'}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <Input
+                          value={voiceDraft.ttsVoiceURI}
+                          onChange={(e) =>
+                            setVoiceDraft((d) => ({ ...d, ttsVoiceURI: e.target.value }))
+                          }
+                          placeholder="手动输入 voiceURI 或语音名称（如 Xiaoxiao）"
+                          className="h-9 rounded-xl"
+                        />
+                        <Input
+                          value={voiceDraft.ttsVoiceLabel}
+                          onChange={(e) =>
+                            setVoiceDraft((d) => ({ ...d, ttsVoiceLabel: e.target.value }))
+                          }
+                          placeholder="显示名称（可选）"
+                          className="h-9 rounded-xl"
+                        />
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          按 voiceURI 精确匹配，匹配不到再按名称模糊找；都找不到就交给系统默认语音。
+                        </p>
                       </div>
                     </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <Label className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <Gauge className="size-3" /> 默认朗读倍速
+                    </Label>
+                    <div
+                      className="flex flex-wrap gap-1.5"
+                      role="group"
+                      aria-label="默认朗读倍速"
+                    >
+                      {SPEED_OPTIONS.map((s) => {
+                        const active = Math.abs(voiceDraft.ttsSpeed - s) < 0.001
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setVoiceDraft((d) => ({ ...d, ttsSpeed: s }))}
+                            className={cn(
+                              'h-8 rounded-full px-2.5 text-xs font-medium tabular-nums transition-colors',
+                              active
+                                ? 'bg-primary text-primary-foreground'
+                                : 'border border-border bg-background text-muted-foreground hover:bg-accent',
+                            )}
+                          >
+                            {s}x
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                )}
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void handlePreviewVoice()}
+                    className="h-9 w-full rounded-full text-xs"
+                  >
+                    <Play className="size-3.5" /> 试听当前音色
+                  </Button>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    试听用已保存的引擎配置；改了 URL/Key 先点下面的「保存语音设置」。
+                  </p>
+                </div>
 
                 {voiceDraft.ttsProvider === 'custom' && (
                   <div className="mt-4 space-y-3">
