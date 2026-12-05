@@ -817,7 +817,12 @@ export function ReaderView({
     setToolsOpen(true)
   }
 
-  const progressPct = Math.min(100, Math.round((Math.min(progress, goal) / goal) * 100))
+  const unlimitedGoal = goal <= 0
+  const progressPct = unlimitedGoal
+    ? progress > 0
+      ? 100
+      : 0
+    : Math.min(100, Math.round((Math.min(progress, goal) / goal) * 100))
 
   // ---------- chips ----------
   const chipActive = (key: (typeof QUICK_CHIPS)[number]['key']): boolean => {
@@ -1410,7 +1415,9 @@ export function ReaderView({
                 <span className="shrink-0 font-bold">今日计划</span>
                 <span className="shrink-0 text-muted-foreground/60">·</span>
                 <span className="truncate text-muted-foreground">
-                  已背 {Math.min(progress, goal)}/{goal} 词
+                  {unlimitedGoal
+                    ? `已背 ${progress} 词 · 不限`
+                    : `已背 ${Math.min(progress, goal)}/${goal} 词`}
                 </span>
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
@@ -1436,7 +1443,9 @@ export function ReaderView({
                 </div>
                 <div className="mt-2.5 flex items-center gap-3">
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    今日已背 {Math.min(progress, goal)} / {goal} 词
+                    {unlimitedGoal
+                      ? `今日已背 ${progress} 词 · 不限词数`
+                      : `今日已背 ${Math.min(progress, goal)} / ${goal} 词`}
                   </span>
                   <Progress value={progressPct} className="h-1.5 flex-1" aria-label="今日背诵进度" />
                 </div>

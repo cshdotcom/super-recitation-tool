@@ -38,6 +38,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { speakWithBrowser, synthesizeWithDefaults } from '@/lib/client-tts'
 
 import { cn } from '@/lib/utils'
 import { useServerState } from '@/lib/use-server-state'
@@ -389,15 +390,27 @@ export function useChineseSpeech(): {
       void (async () => {
         const tid = toast.loading('正在生成语音…')
         try {
-          const res = await fetch('/api/tts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, voice: 'tongtong', speed: 1 }),
-          })
-          if (!res.ok) throw new Error(`tts ${res.status}`)
-          const blob = await res.blob()
+          // 严格按设置里的默认朗读服务商合成；只有默认是「浏览器语音」才用系统声音
+          const { blob, defaults } = await synthesizeWithDefaults(text)
           if (genRef.current !== gen) {
             toast.dismiss(tid)
+            return
+          }
+          if (!blob) {
+            const ok = speakWithBrowser(text, {
+              onEnd: () => {
+                if (genRef.current === gen) setSpeaking(false)
+              },
+              onError: () => {
+                if (genRef.current === gen) setSpeaking(false)
+              },
+            })
+            if (!ok) {
+              toast.error('当前浏览器不支持语音合成', { id: tid })
+              setSpeaking(false)
+              return
+            }
+            toast.success(`开始朗读（${defaults.label}）`, { id: tid })
             return
           }
           const url = URL.createObjectURL(blob)
@@ -411,30 +424,19 @@ export function useChineseSpeech(): {
             if (genRef.current === gen) setSpeaking(false)
           }
           audioRef.current = audio
-          toast.success('开始朗读', { id: tid })
+          toast.success(`开始朗读（${defaults.label}）`, { id: tid })
           try {
             await audio.play()
           } catch {
             /* autoplay blocked — 忽略 */
           }
-        } catch {
-          toast.dismiss(tid)
-          // 回退：浏览器语音合成（zh-CN）
-          const synth = window.speechSynthesis
-          if (!synth) {
-            toast.error('当前浏览器不支持语音合成')
-            setSpeaking(false)
-            return
-          }
-          const u = new SpeechSynthesisUtterance(text)
-          u.lang = 'zh-CN'
-          u.onend = () => {
-            if (genRef.current === gen) setSpeaking(false)
-          }
-          u.onerror = () => {
-            if (genRef.current === gen) setSpeaking(false)
-          }
-          synth.speak(u)
+        } catch (err) {
+          // 不再静默换成浏览器声音：明确告诉用户默认引擎失败及原因
+          toast.error(
+            `朗读失败：${err instanceof Error ? err.message : '未知错误'}。可在「设置 → 朗读」切换服务商`,
+            { id: tid },
+          )
+          if (genRef.current === gen) setSpeaking(false)
         }
       })()
     },

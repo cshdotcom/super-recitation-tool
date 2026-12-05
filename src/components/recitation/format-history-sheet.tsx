@@ -147,6 +147,10 @@ export function FormatHistorySheet({
   const [detailLoading, setDetailLoading] = React.useState(false)
   const [revertTarget, setRevertTarget] = React.useState<HistoryItem | null>(null)
   const [reverting, setReverting] = React.useState(false)
+  /** 排序 / 来源 / 时间范围筛选（历史记录多时用）。 */
+  const [sortBy, setSortBy] = React.useState<'new' | 'old' | 'changes'>('new')
+  const [sourceFilter, setSourceFilter] = React.useState<string>('all')
+  const [rangeFilter, setRangeFilter] = React.useState<'all' | '1' | '7' | '30'>('all')
 
   const load = React.useCallback(
     async (q: string) => {
@@ -168,7 +172,6 @@ export function FormatHistorySheet({
 
   React.useEffect(() => {
     if (open) void load(query)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   React.useEffect(() => {
@@ -229,6 +232,42 @@ export function FormatHistorySheet({
     }
   }
 
+
+  /** 过滤 + 排序后的历史列表（不改服务端数据，纯前端视角切换）。 */
+  const visibleItems = React.useMemo(() => {
+    const now = Date.now()
+    const dayMs = 24 * 60 * 60 * 1000
+    const windowMs =
+      rangeFilter === 'all' ? 0 : Number(rangeFilter) * dayMs
+    const sourceGroup = (src: string) =>
+      src === 'ai' || src === 'ai-refine'
+        ? 'ai'
+        : src === 'ai-approve'
+          ? 'ai-approve'
+          : src === 'manual'
+            ? 'manual'
+            : src === 'revert'
+              ? 'revert'
+              : src
+    const list = items.filter((it) => {
+      if (sourceFilter !== 'all' && sourceGroup(it.source) !== sourceFilter) return false
+      if (windowMs > 0) {
+        const t = new Date(it.createdAt).getTime()
+        if (!Number.isFinite(t) || now - t > windowMs) return false
+      }
+      return true
+    })
+    const sorted = [...list]
+    if (sortBy === 'new') {
+      sorted.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+    } else if (sortBy === 'old') {
+      sorted.sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt))
+    } else {
+      sorted.sort((a, b) => b.changesCount - a.changesCount)
+    }
+    return sorted
+  }, [items, sourceFilter, rangeFilter, sortBy])
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="mx-auto flex h-[80vh] max-w-2xl flex-col rounded-t-3xl p-0">
@@ -258,6 +297,55 @@ export function FormatHistorySheet({
             >
               搜索
             </Button>
+          </div>
+
+          {/* 排序 / 来源 / 时间范围：快速缩小历史记录 */}
+          <div className="flex flex-wrap items-center gap-1.5 pb-2">
+            <select
+              aria-label="历史排序"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'new' | 'old' | 'changes')}
+              className="h-8 rounded-full border border-border bg-background px-2 text-[12px] text-foreground"
+            >
+              <option value="new">最新在前</option>
+              <option value="old">最早在前</option>
+              <option value="changes">改动最多</option>
+            </select>
+            <select
+              aria-label="时间范围"
+              value={rangeFilter}
+              onChange={(e) => setRangeFilter(e.target.value as 'all' | '1' | '7' | '30')}
+              className="h-8 rounded-full border border-border bg-background px-2 text-[12px] text-foreground"
+            >
+              <option value="all">全部时间</option>
+              <option value="1">今天</option>
+              <option value="7">近 7 天</option>
+              <option value="30">近 30 天</option>
+            </select>
+            {(
+              [
+                ['all', '全部来源'],
+                ['ai', 'AI 排版'],
+                ['ai-approve', '审批去噪'],
+                ['manual', '手动保存'],
+                ['revert', '回退'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={sourceFilter === key}
+                onClick={() => setSourceFilter(key)}
+                className={cn(
+                  'h-8 rounded-full border px-2.5 text-[12px] transition-colors',
+                  sourceFilter === key
+                    ? 'border-primary/50 bg-primary/10 text-primary'
+                    : 'border-border text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </SheetHeader>
 
@@ -365,17 +453,19 @@ export function FormatHistorySheet({
                 </Button>
               </div>
             </div>
-          ) : items.length === 0 ? (
+          ) : visibleItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
               <History className="size-10 text-muted-foreground/40" strokeWidth={1.5} />
               <p className="text-sm text-muted-foreground">
-                暂无排版历史 —— AI 排版 / 审批去噪 / 手动保存都会记录在这里
+                {items.length === 0
+                  ? '暂无排版历史 —— AI 排版 / 审批去噪 / 手动保存都会记录在这里'
+                  : '当前筛选条件下没有记录，换个来源或时间范围试试'}
               </p>
             </div>
           ) : (
             /* ---------- 时间轴列表 ---------- */
             <ol className="flex flex-col">
-              {items.map((it, i) => {
+              {visibleItems.map((it, i) => {
                 const meta = SOURCE_META[it.source] ?? SOURCE_META.ai
                 return (
                   <li key={it.id} className="relative flex gap-3 pb-1">
@@ -387,7 +477,7 @@ export function FormatHistorySheet({
                           i === 0 ? 'bg-primary' : 'bg-muted-foreground/40',
                         )}
                       />
-                      {i < items.length - 1 && (
+                      {i < visibleItems.length - 1 && (
                         <span className="w-px flex-1 bg-border" />
                       )}
                     </div>

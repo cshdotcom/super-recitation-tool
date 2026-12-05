@@ -144,7 +144,12 @@ export function PlanEditorView({
   onBack,
   onConfirm,
 }: PlanEditorViewProps) {
-  const [goal, setGoal] = React.useState(clampPlan(card.plan?.goal ?? 10, GOAL_MAX))
+  // goal <= 0 表示「不限词数」：0 是无限，不再受 GOAL_MAX 限制
+  const initialGoal = card.plan?.goal ?? 10
+  const [goal, setGoal] = React.useState(
+    initialGoal <= 0 ? 0 : clampPlan(initialGoal, GOAL_MAX),
+  )
+  const unlimited = goal <= 0
   const [dailyNew, setDailyNew] = React.useState(
     clampPlan(card.plan?.dailyNew ?? 3, DAILY_NEW_MAX),
   )
@@ -251,10 +256,10 @@ export function PlanEditorView({
           />
           <PlanField
             label="目标词数"
-            hint="目标 1–9999 词，步进或直接输入均可"
+            hint={unlimited ? '不限词数：每天背多少都算完成，进度只作记录' : '目标 1–9999 词，步进或直接输入均可，也可选「不限」'}
             stepper={
               <NumberStepper
-                value={goal}
+                value={unlimited ? 1 : goal}
                 min={FIELD_MIN}
                 max={GOAL_MAX}
                 ariaLabel="目标词数"
@@ -263,6 +268,17 @@ export function PlanEditorView({
             }
           >
             <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setGoal(0)}
+                aria-pressed={unlimited}
+                className={cn(
+                  'min-h-9 rounded-full px-4 text-sm font-medium transition-colors',
+                  unlimited ? 'bg-emerald-600 text-white' : 'bg-muted text-foreground/80',
+                )}
+              >
+                不限
+              </button>
               {GOAL_PRESETS.map((n) => (
                 <button
                   key={n}
@@ -294,7 +310,7 @@ export function PlanEditorView({
         <div className="mt-auto pb-6 pt-10">
           <button
             type="button"
-            onClick={() => onConfirm({ goal, dailyNew, reviewTimes })}
+            onClick={() => onConfirm({ goal: unlimited ? 0 : goal, dailyNew, reviewTimes })}
             className="h-12 w-full rounded-full bg-zinc-900 text-base font-semibold text-white transition-transform hover:bg-zinc-800 active:scale-[0.98]"
           >
             确认

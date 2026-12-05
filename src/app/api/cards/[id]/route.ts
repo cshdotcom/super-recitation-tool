@@ -74,7 +74,11 @@ export async function PATCH(
       ) {
         const planObj: Record<string, number> = {
           // goal / dailyNew 上限已按用户要求放开到 9999（原 200 / 50）
-          goal: Math.min(9999, Math.max(1, Math.round(body.plan.goal))),
+          // 0 = 不限（无限词数）；正数仍限制 1..9999
+          goal:
+            Math.round(body.plan.goal) <= 0
+              ? 0
+              : Math.min(9999, Math.max(1, Math.round(body.plan.goal))),
         }
         if (typeof body.plan.dailyNew === 'number' && Number.isFinite(body.plan.dailyNew)) {
           planObj.dailyNew = Math.min(9999, Math.max(1, Math.round(body.plan.dailyNew)))

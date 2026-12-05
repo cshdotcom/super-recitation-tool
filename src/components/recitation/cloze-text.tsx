@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 
 import { cn } from '@/lib/utils'
+import { synthesizeWithDefaults } from '@/lib/client-tts'
 import { tokenizeInlineRuns, type InlineStyleRun } from '@/lib/inline-style'
 import {
   computeBlankRanges,
@@ -449,26 +450,61 @@ export function ClozeText({
     }
   }
 
-  // 朗读 — 优先外部注入的引擎（默认配置），否则浏览器 speechSynthesis。
+  // 朗读 — 优先外部注入的引擎；未注入时也先走「设置里的默认朗读服务商」，
+  // 只有默认服务商就是 browser（或访客未登录）才回退系统语音。
+  const speakAudioRef = React.useRef<HTMLAudioElement | null>(null)
   const speakText = React.useCallback(
     (text: string) => {
       if (speakTextProp) {
         speakTextProp(text)
         return
       }
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        toast.error('当前浏览器不支持朗读')
-        return
+      const t = (text || '').trim()
+      if (!t) return
+      const browserFallback = () => {
+        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+          toast.error('当前浏览器不支持朗读')
+          return
+        }
+        try {
+          window.speechSynthesis.cancel()
+          const u = new SpeechSynthesisUtterance(t)
+          u.lang = 'zh-CN'
+          u.rate = 0.9
+          window.speechSynthesis.speak(u)
+        } catch {
+          toast.error('朗读失败，请重试')
+        }
       }
-      try {
-        window.speechSynthesis.cancel()
-        const u = new SpeechSynthesisUtterance(text)
-        u.lang = 'zh-CN'
-        u.rate = 0.9
-        window.speechSynthesis.speak(u)
-      } catch {
-        toast.error('朗读失败，请重试')
-      }
+      void (async () => {
+        try {
+          const { blob } = await synthesizeWithDefaults(t)
+          if (!blob) {
+            browserFallback()
+            return
+          }
+          window.speechSynthesis?.cancel()
+          if (speakAudioRef.current) speakAudioRef.current.pause()
+          const url = URL.createObjectURL(blob)
+          const audio = new Audio(url)
+          audio.onended = () => URL.revokeObjectURL(url)
+          speakAudioRef.current = audio
+          try {
+            await audio.play()
+          } catch {
+            /* 自动播放被拦截：保留用户手势内的播放即可 */
+          }
+        } catch (err) {
+          // 访客分享页没有登录态：/api/tts 401 时用浏览器语音；其余错误如实提示
+          if (err instanceof Error && /未登录|401/.test(err.message)) {
+            browserFallback()
+            return
+          }
+          toast.error(
+            `朗读失败：${err instanceof Error ? err.message : '未知错误'}。可在「设置 → 朗读」切换服务商`,
+          )
+        }
+      })()
     },
     [speakTextProp],
   )
