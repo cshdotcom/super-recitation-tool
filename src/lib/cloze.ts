@@ -108,8 +108,9 @@ export function computeBlankRanges(content: string, keywords: KwEntry[]): BlankR
     if (hit) ranges.push({ start: m.index, end: m.index + text.length, text })
   }
   // 覆盖比例保险：极端情况下（如关键词恰好等于全文）不挖空，保证正文始终可读。
+  // 仅对长正文生效：短句/单词卡整句挖空是正常用法（如 abcabc 挖 abc）。
   const totalBlank = ranges.reduce((n, r) => n + (r.end - r.start), 0)
-  if (ranges.length > 0 && totalBlank > content.length * MAX_BLANK_COVERAGE) {
+  if (content.length >= 200 && ranges.length > 0 && totalBlank > content.length * MAX_BLANK_COVERAGE) {
     return []
   }
   // Defensive merge of overlapping ranges (keep the longer span).

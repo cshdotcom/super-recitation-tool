@@ -1,6 +1,6 @@
 {
   "name": "nextjs_tailwind_shadcn_ts",
-  "version": "2.19.0",
+  "version": "2.19.1",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0 2>&1 | tee dev.log",
