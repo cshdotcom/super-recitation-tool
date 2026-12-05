@@ -406,6 +406,27 @@ function escapeHtml(s: string): string {
 }
 
 /** 行内 markdown → HTML（code/bold/italic/link；内容先转义，安全）。 */
+/** `==#hex|文字==` / `==red|文字==` / `==文字==` → `<mark>`（导出图不再出现原始标记）。 */
+function markHtml(body: string): string {
+  const i = body.indexOf('|')
+  let color = ''
+  let text = body
+  if (i > 0 && i <= 32) {
+    const token = body.slice(0, i).trim().toLowerCase()
+    const named: Record<string, string> = {
+      red: '#dc2626', orange: '#ea580c', green: '#16a34a', teal: '#0d9488',
+      purple: '#7c3aed', pink: '#db2777', gray: '#64748b', blue: '#2563eb', yellow: '#ca8a04',
+    }
+    const v = named[token] ?? token
+    if (/^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|[a-z]{3,20})$/i.test(v) && v !== 'default') {
+      color = v
+      text = body.slice(i + 1)
+    }
+  }
+  const style = color ? `background-color:${color};color:#111827` : undefined
+  return `<mark${style ? ` style="${style}"` : ''}>${text}</mark>`
+}
+
 function inlineMd(s: string): string {
   let t = escapeHtml(s)
   // 行内代码先保护
@@ -429,6 +450,8 @@ function inlineMd(s: string): string {
   t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   t = t.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
   t = t.replace(/~~([^~]+)~~/g, '<del>$1</del>')
+  // 高亮：==文字== / ==#hex|文字==（最多 200 字，避免跨段误匹配）
+  t = t.replace(/==([^=\n]{1,200})==/g, (_m, body: string) => markHtml(body))
   t = t.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => `<code>${codes[Number(i)]}</code>`)
   return t
 }
@@ -750,6 +773,11 @@ async function exportAsImage(html: string, filename: string): Promise<void> {
     'display:flex;justify-content:center;align-items:flex-start;padding:16px 0;'
   const holder = document.createElement('div')
   holder.style.cssText = 'flex:0 0 720px;width:720px;background:#ffffff;'
+  // 关键：把导出文档的 <style> 一起搬进截图容器。之前只搬了 <main>，
+  // 样式表留在了 DOMParser 的 <head> 里，main/段落/字号全部丢失，
+  // 某些 WebView 下会截出一张纯白图。
+  const styleEl = doc.querySelector('style')
+  if (styleEl) holder.appendChild(styleEl)
   holder.appendChild(main)
   overlay.appendChild(holder)
   document.body.appendChild(overlay)
@@ -782,8 +810,6 @@ async function exportAsImage(html: string, filename: string): Promise<void> {
         backgroundColor: '#ffffff',
         skipFonts: true,
         cacheBust: true,
-        width: holder.scrollWidth,
-        height: holder.scrollHeight,
       })
 
     let dataUrl = await shot()
@@ -822,7 +848,9 @@ function dataUrlIsBlank(dataUrl: string): Promise<boolean> {
         ctx.fillRect(0, 0, c.width, c.height)
         ctx.drawImage(img, 0, 0, c.width, c.height)
         const data = ctx.getImageData(0, 0, c.width, c.height).data
-        for (let i = 0; i < data.length; i += 4 * 7) {
+        // 逐像素扫描（320×640 以内，成本可控）。旧实现每 7 个像素抽样，
+        // 稀疏文字很容易被漏掉 → 把正常图误判为空白，再删图重试后直接报错。
+        for (let i = 0; i < data.length; i += 4) {
           if (data[i] < 246 || data[i + 1] < 246 || data[i + 2] < 246) {
             resolve(false)
             return

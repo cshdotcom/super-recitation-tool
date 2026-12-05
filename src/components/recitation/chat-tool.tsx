@@ -62,6 +62,7 @@ import {
   Settings2,
   Share2,
   Sparkles,
+  Star,
   Trash2,
   Volume2,
   VolumeX,
@@ -556,6 +557,8 @@ interface SelectionMessageInfo {
 /** 选择浮动条状态（fixed 视口坐标 + 选中文本快照）。 */
 interface SelectionBarState {
   text: string
+  /** 选区所在消息 id（划重点写回用）。 */
+  mid?: string
   top: number
   left: number
 }
@@ -590,6 +593,8 @@ interface SelectionToolbarProps {
   canSelectMessages?: boolean
   /** 正在朗读的消息 id（长按菜单中该消息显示「停止朗读」）。 */
   speakingMessageId?: string | null
+  /** 把选中文字写回消息并高亮（mid 为空时调用方回退为复制语法）。 */
+  onHighlight: (mid: string | undefined, text: string, color: string) => void
 }
 
 /** 选择浮层（竖排菜单）尺寸与避让距离：留出手柄 + 手指热区。 */
@@ -632,10 +637,12 @@ function SelectionToolbar({
   onMessageAction,
   canSelectMessages = false,
   speakingMessageId = null,
+  onHighlight,
 }: SelectionToolbarProps) {
   /** 桌面：系统选区 → 浮层。 */
   const [bar, setBar] = React.useState<SelectionBarState | null>(null)
   const [msgMenu, setMsgMenu] = React.useState<MessageMenuState | null>(null)
+  const [hlOpen, setHlOpen] = React.useState(false)
   const [mounted, setMounted] = React.useState(false)
   const [isTouch, setIsTouch] = React.useState(false)
   /** 触屏自研选区开关：触屏 + 内核支持 Highlight API 时接管选择。 */
@@ -759,7 +766,7 @@ function SelectionToolbar({
   }, [disabled])
 
   /** 读取位于消息区内、且与消息行相交的非空系统选区（桌面路径）。 */
-  const readSelection = React.useCallback((): { text: string; rect: DOMRect } | null => {
+  const readSelection = React.useCallback((): { text: string; mid?: string; rect: DOMRect } | null => {
     const container = containerRef.current
     if (!container) return null
     const s = window.getSelection()
@@ -781,7 +788,8 @@ function SelectionToolbar({
     if (!hitsMessage) return null
     const rect = range.getBoundingClientRect()
     if (rect.width <= 0 && rect.height <= 0) return null
-    return { text, rect }
+    const mid = el.closest('[data-mid]')?.getAttribute('data-mid') || undefined
+    return { text, mid, rect }
   }, [containerRef])
 
   /** 视口内定位（顶部优先，放不下放下方，最后钳制）。 */
@@ -823,7 +831,7 @@ function SelectionToolbar({
         const r = readSelection()
         if (r) {
           setMsgMenu(null)
-          setBar({ text: r.text, ...placeAt(r.rect) })
+          setBar({ text: r.text, mid: r.mid, ...placeAt(r.rect) })
         } else {
           setBar(null)
         }
@@ -884,7 +892,7 @@ function SelectionToolbar({
         if (inside) {
           e.preventDefault()
           setMsgMenu(null)
-          setBar({ text: cur.text, ...placeAt(cur.rect) })
+          setBar({ text: cur.text, mid: cur.mid, ...placeAt(cur.rect) })
           return
         }
       }
@@ -1083,6 +1091,7 @@ function SelectionToolbar({
   const closeAll = React.useCallback(() => {
     setBar(null)
     setMsgMenu(null)
+    setHlOpen(false)
     engine.clear()
     try {
       window.getSelection()?.removeAllRanges()
@@ -1190,10 +1199,7 @@ function SelectionToolbar({
           key: 'sel-hl',
           label: '划重点',
           icon: <Highlighter className="size-4" strokeWidth={1.75} />,
-          onClick: () => {
-            void copySelection(selView.text, true)
-            closeAll()
-          },
+          onClick: () => setHlOpen(true),
         },
         {
           key: 'sel-fu',
@@ -1291,7 +1297,70 @@ function SelectionToolbar({
           </div>
         </>
       )}
-      {activeMenu && !engine.dragging && menuItems.length > 0 && (
+      {activeMenu && hlOpen && selView && !engine.dragging && (
+        <div
+          data-toolbar-root="menu"
+          role="menu"
+          aria-label="选择高亮颜色"
+          className="fixed z-[93] w-52 animate-in fade-in zoom-in-95 duration-150 rounded-2xl border border-white/10 bg-zinc-900/95 p-2 text-white shadow-2xl backdrop-blur pointer-events-auto"
+          style={{ top: Math.max(VIEWPORT_INSET, activeMenu.top - 64), left: activeMenu.left }}
+        >
+          <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] text-white/60">
+            <span>选择高亮颜色</span>
+            <button type="button" className="text-white/60" onMouseDown={(e) => e.preventDefault()} onClick={() => setHlOpen(false)}>
+              返回
+            </button>
+          </div>
+          <div className="flex items-center gap-2 px-1">
+            {[
+              ['#fde68a', '黄'],
+              ['#bbf7d0', '绿'],
+              ['#bfdbfe', '蓝'],
+              ['#fbcfe8', '粉'],
+              ['#fed7aa', '橙'],
+              ['#ddd6fe', '紫'],
+            ].map(([c, name]) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`${name}色高亮`}
+                title={name}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onHighlight(selView.mid, selView.text, c)
+                  closeAll()
+                }}
+                className="size-7 rounded-full border-2 border-white/80 shadow"
+                style={{ backgroundColor: c }}
+              />
+            ))}
+            <label className="relative flex size-7 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-white/40 text-[10px]" title="自定义颜色">
+              自定
+              <input
+                type="color"
+                defaultValue="#fde68a"
+                className="absolute inset-0 cursor-pointer opacity-0"
+                onChange={(e) => {
+                  onHighlight(selView.mid, selView.text, e.target.value)
+                  closeAll()
+                }}
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            className="mt-2 w-full rounded-lg px-2 py-1.5 text-left text-[12px] text-white/80 hover:bg-white/10"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onHighlight(selView.mid, selView.text, '')
+              closeAll()
+            }}
+          >
+            取消高亮
+          </button>
+        </div>
+      )}
+      {activeMenu && !hlOpen && !engine.dragging && menuItems.length > 0 && (
         <div
           ref={menuRef}
           data-toolbar-root="menu"
@@ -1369,6 +1438,18 @@ export function ChatTool({
   onConversationChange,
 }: ChatToolProps) {
   const [messages, setMessages] = React.useState<UIMessage[]>([])
+  // 对话收藏（服务端持久化；收藏按钮和收藏面板共用）
+  const [chatFavs, setChatFavs] = React.useState<Array<{
+    id: string
+    conversationId: string
+    messageId: string
+    conversationTitle: string
+    role: string
+    content: string
+    segment: string
+    createdAt: string
+  }>>([])
+  const [favOpen, setFavOpen] = React.useState(false)
   const [askAnswered, setAskAnswered] = React.useState<Record<string, string>>({})
   const [copiedId, setCopiedId] = React.useState<string | null>(null)
   const [input, setInput] = React.useState('')
@@ -1390,6 +1471,23 @@ export function ChatTool({
   // 有效对话 id：组件内新建的（Plus/侧边栏事件）优先，其次 prop。
   const [localConvId, setLocalConvId] = React.useState<string | null>(null)
   const convId = localConvId ?? conversationId ?? null
+  const favSet = React.useMemo(() => new Set(chatFavs.map((f) => f.messageId)), [chatFavs])
+  const loadChatFavs = React.useCallback(async () => {
+    if (!convId) {
+      setChatFavs([])
+      return
+    }
+    try {
+      const res = await fetch(`/api/chat-favorites?conversationId=${encodeURIComponent(convId)}`)
+      const data = (await res.json()) as { favorites?: typeof chatFavs }
+      setChatFavs(Array.isArray(data.favorites) ? data.favorites : [])
+    } catch {
+      /* 收藏加载失败不影响对话 */
+    }
+  }, [convId])
+  React.useEffect(() => {
+    void loadChatFavs()
+  }, [loadChatFavs])
   const inConvMode = !!convId
   const convIdRef = React.useRef<string | null>(null)
   convIdRef.current = convId
@@ -2272,6 +2370,53 @@ export function ChatTool({
     }
   }
 
+
+  /** 收藏/取消收藏整条消息（对话内星标）。 */
+  const toggleFavorite = React.useCallback(
+    async (m: UIMessage) => {
+      const mid = m.sid ?? m.id
+      const cid = convIdRef.current
+      if (!cid || !mid) {
+        toast.error('消息尚未保存，稍后再试')
+        return
+      }
+      const existing = chatFavs.find((f) => f.messageId === mid && !f.segment)
+      if (existing) {
+        setChatFavs((prev) => prev.filter((f) => f.id !== existing.id))
+        try {
+          await fetch(`/api/chat-favorites?id=${encodeURIComponent(existing.id)}`, { method: 'DELETE' })
+          toast.success('已取消收藏')
+        } catch {
+          void loadChatFavs()
+          toast.error('取消收藏失败')
+        }
+        return
+      }
+      const body = {
+        conversationId: cid,
+        messageId: mid,
+        conversationTitle: convMeta?.title || '新对话',
+        role: m.role,
+        content: m.content,
+        segment: '',
+      }
+      try {
+        const res = await fetch('/api/chat-favorites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        if (!res.ok) throw new Error('收藏失败')
+        const data = (await res.json()) as { favorite: (typeof chatFavs)[number] }
+        setChatFavs((prev) => [data.favorite, ...prev])
+        toast.success('已收藏到对话收藏')
+      } catch {
+        toast.error('收藏失败')
+      }
+    },
+    [chatFavs, convMeta?.title, loadChatFavs],
+  )
+
   /** Delete an assistant reply together with the adjacent (preceding) user message. */
   const deleteReply = (idx: number) => {
     const target = messages[idx]
@@ -2352,6 +2497,57 @@ export function ChatTool({
       if (idx < 0) return null
       const m = messages[idx]
       return { id: m.id, role: m.role, content: m.content, index: idx }
+    },
+    [messages],
+  )
+
+
+  /** 划重点写回消息：把选中文字包成 ==颜色|文字==（color 为空则取消高亮）。 */
+  const applyHighlight = React.useCallback(
+    async (mid: string | undefined, text: string, color: string) => {
+      const raw = String(text || '').trim()
+      if (!raw) return
+      if (!mid) {
+        // 没有消息上下文（例如卡片模式选中文字）：保留原来的复制语法
+        try {
+          await navigator.clipboard.writeText(color ? `==${color}|${raw}==` : `==${raw}==`)
+          toast.success(color ? '高亮语法已复制' : '已复制')
+        } catch {
+          toast.error('复制失败')
+        }
+        return
+      }
+      const idx = messages.findIndex((m) => (m.sid ?? m.id) === mid)
+      if (idx < 0) return
+      const msg = messages[idx]
+      const esc = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      let next = msg.content
+      if (!color) {
+        next = next.replace(new RegExp(`==(?:[^=|\\n]{1,32}\\|)?${esc}==`), raw)
+      } else {
+        if (next.includes(`==${color}|${raw}==`)) return
+        if (!next.includes(raw)) {
+          toast.error('原文位置已变化，请重新选择')
+          return
+        }
+        next = next.replace(raw, `==${color}|${raw}==`)
+      }
+      if (next === msg.content) return
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, content: next } : m)))
+      const cid = convIdRef.current
+      if (cid && msg.sid) {
+        try {
+          const res = await fetch(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: msg.sid, content: next }),
+          })
+          if (!res.ok) throw new Error('保存高亮失败')
+        } catch {
+          setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, content: msg.content } : m)))
+          toast.error('保存高亮失败，已撤销')
+        }
+      }
     },
     [messages],
   )
@@ -2761,6 +2957,28 @@ export function ChatTool({
             )}
           >
             <Search className="size-4" strokeWidth={1.75} />
+          </button>
+        )}
+        {inConvMode && (
+          <button
+            type="button"
+            onClick={() => setFavOpen(true)}
+            aria-label="对话收藏"
+            title="对话收藏"
+            className={cn(
+              'relative flex size-8 shrink-0 items-center justify-center rounded-full border transition-colors',
+              HIT_AREA,
+              chatFavs.length > 0
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-600'
+                : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
+            )}
+          >
+            <Star className="size-4" strokeWidth={1.75} fill={chatFavs.length > 0 ? 'currentColor' : 'none'} />
+            {chatFavs.length > 0 && (
+              <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-4 text-white">
+                {chatFavs.length > 99 ? '99+' : chatFavs.length}
+              </span>
+            )}
           </button>
         )}
         {inConvMode && (
@@ -3288,7 +3506,11 @@ export function ChatTool({
                     {m.quote ? (
                       <QuoteBlock text={m.quote} tone="user" />
                     ) : null}
-                    {m.content}
+                    {m.content.includes('==') || m.content.includes('%%') ? (
+                      <RichContent content={m.content} className="max-w-full text-sm leading-relaxed" />
+                    ) : (
+                      m.content
+                    )}
                   </div>
                 ) : (
                   <div
@@ -3355,6 +3577,20 @@ export function ChatTool({
                     </button>
                     <button
                       type="button"
+                      onClick={() => void toggleFavorite(m)}
+                      aria-label={favSet.has(mid) ? '取消收藏' : '收藏该回复'}
+                      title={favSet.has(mid) ? '取消收藏' : '收藏该回复'}
+                      aria-pressed={favSet.has(mid)}
+                      className={cn(
+                        'flex size-7 items-center justify-center rounded-lg transition-colors hover:bg-accent',
+                        HIT_AREA,
+                        favSet.has(mid) ? 'text-amber-500' : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <Star className="size-3.5" strokeWidth={1.75} fill={favSet.has(mid) ? 'currentColor' : 'none'} />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => deleteReply(idx)}
                       aria-label="删除该回复（连带相邻提问）"
                       className={cn(
@@ -3368,6 +3604,21 @@ export function ChatTool({
                   )}
                 </div>
               )}
+              {!selectMode && m.role === 'user' ? (
+                <button
+                  type="button"
+                  onClick={() => void toggleFavorite(m)}
+                  aria-label={favSet.has(mid) ? '取消收藏' : '收藏该提问'}
+                  title={favSet.has(mid) ? '取消收藏' : '收藏该提问'}
+                  className={cn(
+                    'mt-1 flex size-7 shrink-0 items-center justify-center self-start rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                    HIT_AREA,
+                    favSet.has(mid) && 'text-amber-500',
+                  )}
+                >
+                  <Star className="size-3.5" strokeWidth={1.75} fill={favSet.has(mid) ? 'currentColor' : 'none'} />
+                </button>
+              ) : null}
               </div>
             )
           })}
@@ -3396,6 +3647,7 @@ export function ChatTool({
         onMessageAction={handleMessageMenuAction}
         canSelectMessages={inConvMode}
         speakingMessageId={speakingId}
+        onHighlight={applyHighlight}
       />
 
       {/* 引用原文（选中文字追问）：挂在输入框上方，不弹独立窗口 */}
@@ -3510,6 +3762,65 @@ export function ChatTool({
           if (!o) setZoomImage(null)
         }}
       />
+
+      {/* 对话收藏 */}
+      <Dialog open={favOpen} onOpenChange={setFavOpen}>
+        <DialogContent className="z-[80] max-h-[80vh] w-[92vw] max-w-lg overflow-hidden rounded-2xl p-0">
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <div>
+              <p className="text-sm font-semibold">对话收藏</p>
+              <p className="text-[11px] text-muted-foreground">共 {chatFavs.length} 条 · 点击可跳回原对话</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFavOpen(false)}
+              className="rounded-full p-1.5 text-muted-foreground hover:bg-accent"
+              aria-label="关闭"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="max-h-[calc(80vh-56px)] overflow-y-auto p-2">
+            {chatFavs.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">还没有收藏，点消息旁的星标即可收藏</p>
+            ) : (
+              chatFavs.map((f) => (
+                <div key={f.id} className="mb-1 flex items-start gap-2 rounded-xl p-2 hover:bg-accent/60">
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() => {
+                      setFavOpen(false)
+                      setHighlightId(f.messageId)
+                      setTimeout(() => setHighlightId(null), 2200)
+                      document.querySelector(`[data-mid="${CSS.escape(f.messageId)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                    }}
+                  >
+                    <p className="mb-0.5 text-[11px] text-muted-foreground">
+                      {f.role === 'user' ? '我' : 'AI'} · {f.conversationTitle || '对话'}
+                    </p>
+                    <p className="line-clamp-3 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground">
+                      {f.content}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="取消收藏"
+                    title="取消收藏"
+                    className="mt-1 rounded-full p-1.5 text-muted-foreground hover:bg-red-500/10 hover:text-red-600"
+                    onClick={async () => {
+                      setChatFavs((prev) => prev.filter((x) => x.id !== f.id))
+                      await fetch(`/api/chat-favorites?id=${encodeURIComponent(f.id)}`, { method: 'DELETE' }).catch(() => {})
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* 对话重命名 */}
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>

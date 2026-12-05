@@ -66,7 +66,13 @@ function sameSlot(a: KwEntry, t: string, occ: number): boolean {
 
 /** Unique texts sorted longest-first (longer keywords win matches). */
 function distinctTexts(entries: KwEntry[]): string[] {
-  return Array.from(new Set(entries.map(kwText))).sort((a, b) => b.length - a.length)
+  return Array.from(
+    new Set(
+      entries
+        .map(kwText)
+        .filter((t) => t.length > 0 && t.length <= MAX_BLANK_CHARS && !/[\r\n]/.test(t)),
+    ),
+  ).sort((a, b) => b.length - a.length)
 }
 
 /**
@@ -74,9 +80,21 @@ function distinctTexts(entries: KwEntry[]): string[] {
  * Occurrence-scoped entries only blank their own occurrence; legacy
  * string entries blank every occurrence.
  */
+/** 单个挖空允许的最大长度：超过视为脏数据（AI 整段包裹 / 导入误标），
+ *  否则整篇会被一个 text-transparent 的 blank 盖住，表现为“页面空白但能复制”。 */
+const MAX_BLANK_CHARS = 80
+/** 所有挖空合计最多覆盖正文的比例；超过则只保留较短的关键词。 */
+const MAX_BLANK_COVERAGE = 0.6
+
 export function computeBlankRanges(content: string, keywords: KwEntry[]): BlankRange[] {
-  const entries = normKeywordEntries(keywords)
-  if (!content || entries.length === 0) return []
+  const rawEntries = normKeywordEntries(keywords)
+  if (!content || rawEntries.length === 0) return []
+  // 过滤跨行 / 超长关键词（合法的挖空通常是词或短语，不会是一整段）。
+  const entries = rawEntries.filter((e) => {
+    const t = kwText(e)
+    return !!t && !t.includes('\n') && !t.includes('\r') && t.length <= MAX_BLANK_CHARS
+  })
+  if (entries.length === 0) return []
   const texts = distinctTexts(entries)
   const pattern = new RegExp(`(${texts.map(escapeReg).join('|')})`, 'g')
   const counters = new Map<string, number>()
@@ -89,6 +107,11 @@ export function computeBlankRanges(content: string, keywords: KwEntry[]): BlankR
     const hit = entries.some((e) => sameSlot(e, text, occ))
     if (hit) ranges.push({ start: m.index, end: m.index + text.length, text })
   }
+  // 覆盖比例保险：极端情况下（如关键词恰好等于全文）不挖空，保证正文始终可读。
+  const totalBlank = ranges.reduce((n, r) => n + (r.end - r.start), 0)
+  if (ranges.length > 0 && totalBlank > content.length * MAX_BLANK_COVERAGE) {
+    return []
+  }
   // Defensive merge of overlapping ranges (keep the longer span).
   ranges.sort((a, b) => a.start - b.start || b.end - a.end)
   const merged: BlankRange[] = []
@@ -100,7 +123,9 @@ export function computeBlankRanges(content: string, keywords: KwEntry[]): BlankR
       merged.push({ ...r })
     }
   }
-  return merged
+  // 单个挖空覆盖超过全文 60% 时视为脏数据（整篇被挖空 → 白屏），忽略它。
+  const maxSingle = Math.max(MAX_BLANK_CHARS, Math.floor(content.length * 0.6))
+  return merged.filter((r) => r.end - r.start <= maxSingle)
 }
 
 /** Split `content` into segments; segments inside a blank range are marked. */

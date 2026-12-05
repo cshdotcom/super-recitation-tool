@@ -151,6 +151,37 @@ type Block =
  * 把一段文本拆成可渲染块，并给出每段纯文本在「全局 plain」中的偏移，
  * 使挖空范围（绝对下标）能映射回段落内部。图片/表格/公式块不参与挖空。
  */
+
+/** 超长正文分窗：每窗约 5000 字，按段落边界切；单段过长再按字符硬切。
+ *  避免一次性把几十万字拆成几十万个 <span> 导致主线程卡死/页面崩溃。 */
+const LONG_WINDOW_CHARS = 5000
+function splitLongSource(text: string): string[] {
+  if (text.length <= LONG_WINDOW_CHARS) return [text]
+  const paras = text.split(/\n/)
+  const out: string[] = []
+  let buf: string[] = []
+  let len = 0
+  const flush = () => {
+    if (buf.length) {
+      out.push(buf.join('\n'))
+      buf = []
+      len = 0
+    }
+  }
+  for (const p of paras) {
+    if (p.length > LONG_WINDOW_CHARS) {
+      flush()
+      for (let i = 0; i < p.length; i += LONG_WINDOW_CHARS) out.push(p.slice(i, i + LONG_WINDOW_CHARS))
+      continue
+    }
+    if (len + p.length + 1 > LONG_WINDOW_CHARS) flush()
+    buf.push(p)
+    len += p.length + 1
+  }
+  flush()
+  return out.length ? out : [text]
+}
+
 function buildBlocks(content: string): { blocks: Block[]; plain: string } {
   const lines = content.split(/(\r?\n)/)
   // tokens: 交替 [文本行, 换行符]；逐行扫描并组合块
@@ -366,6 +397,9 @@ export function ClozeText({
   const rootRef = React.useRef<HTMLDivElement>(null)
   const draggingRef = React.useRef(false)
   const [page, setPage] = React.useState(0)
+  // 超长正文分窗渐进渲染：首屏只渲染第 1 窗，滚动到底部自动追加。
+  const [visibleWindows, setVisibleWindows] = React.useState(1)
+  const windowsEndRef = React.useRef<HTMLDivElement | null>(null)
   // 查看答案 (per-blank menu): single blanks revealed for 2s, independent of
   // the global showAnswers toggle.
   const [tempRevealed, setTempRevealed] = React.useState<Set<number>>(new Set())
@@ -554,7 +588,12 @@ export function ClozeText({
     } else if (pages) {
       pages.forEach((p, i) => list.push({ key: `page-${i}`, src: p, chunkIndex: null }))
     } else {
-      list.push({ key: 'root', src: content, chunkIndex: null })
+      const windows = splitLongSource(content)
+      if (windows.length <= 1) {
+        list.push({ key: 'root', src: content, chunkIndex: null })
+      } else {
+        windows.forEach((w, i) => list.push({ key: `win-${i}`, src: w, chunkIndex: null }))
+      }
     }
     let idxOffset = 0
     return list.map(({ key, src, chunkIndex }) => {
@@ -570,6 +609,28 @@ export function ClozeText({
       return { key, raw: src, chunkIndex, blocks, plain, blanks, blankByStart, blankSet: new Set<number>() }
     })
   }, [chunks, pages, content, entries])
+
+  const isLongDoc = !chunks && !pages && sources.length > 1
+  const shownSources = isLongDoc ? sources.slice(0, visibleWindows) : sources
+  React.useEffect(() => {
+    setVisibleWindows(1)
+    setPage(0)
+  }, [content, chunks, pages])
+  React.useEffect(() => {
+    if (!isLongDoc || visibleWindows >= sources.length) return
+    const el = windowsEndRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const ob = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleWindows((v) => Math.min(v + 1, sources.length))
+        }
+      },
+      { rootMargin: '600px 0px' },
+    )
+    ob.observe(el)
+    return () => ob.disconnect()
+  }, [isLongDoc, visibleWindows, sources.length])
 
   // 选择菜单/挖空刷：解析选中文本属于哪个渲染源 + 其出现序号。
   const resolveSelection = React.useCallback(
@@ -1622,7 +1683,8 @@ export function ClozeText({
       // blank the user toggled off stops showing the amber "revealed" tint.
       const isRevealed = revealed.has(idx) && !hiddenBlanks.has(idx)
       const tempOn = tempRevealed.has(idx)
-      const visible = showAnswers || isRevealed || tempOn
+      // 超长 blank 一律显示：避免脏关键词把整段/整篇变成透明文字
+      const visible = showAnswers || isRevealed || tempOn || text.length > 80
       const effRevealed = isRevealed || tempOn
 
       // Shared answer-state tints: amber once this blank's answer is shown as
@@ -1920,7 +1982,7 @@ export function ClozeText({
       }
 
       return (
-        <p key={blockKey} data-toc-para={block.tocPara} className="whitespace-pre-wrap">
+        <p key={blockKey} data-toc-para={block.tocPara} className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
           {out}
         </p>
       )
@@ -1947,8 +2009,8 @@ export function ClozeText({
           return <CodeBlockSegment key={`cb${i}`} lang={block.lang} code={block.code} />
         case 'table':
           return (
-            <div key={`tb${i}`} className="overflow-x-auto rounded-xl border border-border">
-              <table className="w-full border-collapse text-[0.95em]">
+            <div key={`tb${i}`} className="max-w-full overflow-x-auto rounded-xl border border-border">
+              <table className="w-full max-w-full border-collapse text-[0.95em] [&_td]:break-words [&_td]:[overflow-wrap:anywhere]">
                 <tbody>
                   {block.rows.map((row, ri2) => (
                     <tr key={ri2} className={ri2 === 0 ? 'bg-muted/60 font-medium' : ''}>
@@ -1973,7 +2035,7 @@ export function ClozeText({
     // 必须挂在块级层上，否则浏览器把涂刷当滚动 → ~150ms 后 pointercancel）。
     const wrap = (nodes: React.ReactNode[]) => (
       <div
-        className="space-y-3"
+        className="min-w-0 max-w-full space-y-3"
         style={{ touchAction: brushMode ? 'none' : undefined }}
       >
         {nodes}
@@ -1989,7 +2051,7 @@ export function ClozeText({
         <div
           key={srcKey}
           data-toc-chunk={ci}
-          className="rounded-xl border border-border bg-card p-4 shadow-sm"
+          className="min-w-0 max-w-full rounded-xl border border-border bg-card p-4 shadow-sm"
         >
           <div className="mb-2 flex items-center gap-2">
             <span className="flex size-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
@@ -2129,6 +2191,7 @@ export function ClozeText({
     <div
       ref={rootRef}
       className={cn(
+        'min-w-0 max-w-full',
         (brushMode || suppressNativeSelect) &&
           'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]',
       )}
@@ -2171,23 +2234,23 @@ export function ClozeText({
       onContextMenu={handleRootContextMenu}
     >
       {chunks ? (
-        <div className="flex flex-col gap-3">
-          {sources.map((s) => (
+        <div className="flex min-w-0 max-w-full flex-col gap-3">
+          {shownSources.map((s) => (
             <React.Fragment key={s.key}>{renderSource(s)}</React.Fragment>
           ))}
         </div>
       ) : pages ? (
-        <div className="relative">
+        <div className="relative min-w-0 max-w-full">
           <div
             ref={containerRef}
-            className="flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex w-full max-w-full snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             onScroll={(e) => {
               const el = e.currentTarget
               const cur = Math.round(el.scrollLeft / Math.max(1, el.clientWidth))
               if (cur !== page) setPage(cur)
             }}
           >
-            {sources.map((s) => (
+            {shownSources.map((s) => (
               <div key={s.key} className="w-full shrink-0 snap-center px-1">
                 {renderSource(s)}
               </div>
@@ -2218,14 +2281,28 @@ export function ClozeText({
         </div>
       ) : (
         <div
-          className="leading-loose text-zinc-800 dark:text-zinc-200"
+          className="min-w-0 max-w-full break-words leading-loose text-zinc-800 [overflow-wrap:anywhere] dark:text-zinc-200"
           style={{ fontSize: `${fontSize}px` }}
         >
-          {sources.map((s) => (
+          {shownSources.map((s) => (
             <React.Fragment key={s.key}>{renderSource(s)}</React.Fragment>
           ))}
         </div>
       )}
+      {isLongDoc && visibleWindows < sources.length ? (
+        <div ref={windowsEndRef} className="mt-6 flex flex-col items-center gap-2 pb-6 text-center">
+          <p className="text-xs text-muted-foreground">
+            已加载 {visibleWindows}/{sources.length} 段 · 长文分段渲染，避免卡顿
+          </p>
+          <button
+            type="button"
+            onClick={() => setVisibleWindows((v) => Math.min(v + 1, sources.length))}
+            className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium shadow-sm active:scale-95"
+          >
+            继续加载下一段
+          </button>
+        </div>
+      ) : null}
       {selMounted && selBackdrop ? createPortal(selBackdrop, document.body) : null}
       {selMounted && selOverlay ? createPortal(selOverlay, document.body) : null}
       {selMounted && selMenuPanel ? createPortal(selMenuPanel, document.body) : null}
@@ -2255,7 +2332,7 @@ function FormulaBlock({ tex, display, inline }: { tex: string; display: boolean;
       return <span className={cls} dangerouslySetInnerHTML={{ __html: html }} />
     }
     return (
-      <div className={cn(cls, 'rounded-xl')} dangerouslySetInnerHTML={{ __html: html }} />
+      <div className={cn(cls, 'max-w-full rounded-xl')} dangerouslySetInnerHTML={{ __html: html }} />
     )
   }
   if (inline) {
@@ -2268,7 +2345,7 @@ function FormulaBlock({ tex, display, inline }: { tex: string; display: boolean;
     )
   }
   return (
-    <div className="overflow-x-auto rounded-xl bg-muted/40 px-3 py-2 font-mono text-sm">
+    <div className="max-w-full overflow-x-auto rounded-xl bg-muted/40 px-3 py-2 font-mono text-sm">
       {display ? '$$' : '$'}
       {tex}
       {display ? '$$' : '$'}
@@ -2293,7 +2370,7 @@ function CodeBlockSegment({ lang, code }: { lang: string; code: string }) {
   // SVG 被渲染两次 + 围栏碎片变成多余代码块。
   const content = isHtml || isSvg ? code : `\`\`\`${(lang || 'text').trim()}\n${code}\n\`\`\``
   return (
-    <div className="my-1">
+    <div className="my-1 min-w-0 max-w-full">
       <React.Suspense
         fallback={
           <div className="rounded-xl bg-muted/50 py-6 text-center text-xs text-muted-foreground">

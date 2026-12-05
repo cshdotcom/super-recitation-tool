@@ -37,7 +37,7 @@ export function extractClozeMarks(text: string): {
   texts: string[]
 } {
   const src = String(text ?? '')
-  const re = /\{\{([^{}]*)\}\}/g
+  const re = /\{\{([^{}\n]{1,80})\}\}/g
   let plain = ''
   let lastIdx = 0
   const entries: KwEntry[] = []

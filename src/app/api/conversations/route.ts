@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAccount } from '@/lib/auth'
+import { stripRichMarks } from '@/lib/export-utils'
 
 /** 分享所选消息时生成的快照对话类型（不出现在对话列表/搜索中；
  *  shares/route.ts 创建快照时使用同一字面量 'shared'）。 */
@@ -86,15 +87,17 @@ export async function GET(req: NextRequest) {
         orderBy: { createdAt: 'desc' },
         select: { id: true, conversationId: true, role: true, content: true, createdAt: true },
       })
-      const hits = rows.filter((m) => m.content.toLowerCase().includes(kw))
-      return hits.map((m) => {
-        const idx = m.content.toLowerCase().indexOf(kw)
+      const hits = rows
+        .map((m) => ({ m, plain: stripRichMarks(m.content) }))
+        .filter(({ plain }) => plain.toLowerCase().includes(kw))
+      return hits.map(({ m, plain }) => {
+        const idx = plain.toLowerCase().indexOf(kw)
         const from = Math.max(0, idx - 20)
         return {
           messageId: m.id,
           conversationId: m.conversationId,
           role: m.role,
-          snippet: m.content.slice(from, from + kw.length + 60),
+          snippet: plain.slice(from, from + kw.length + 60),
           createdAt: m.createdAt.toISOString(),
         }
       })

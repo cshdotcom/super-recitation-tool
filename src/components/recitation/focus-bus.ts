@@ -438,11 +438,18 @@ export function resumeFocus(): void {
 export async function stopFocus(save: boolean): Promise<void> {
   if (!state.running) return
   const seconds = getElapsedSec(state)
+  const targetSec = state.targetSec
   const name = state.contentName || '自由专注'
   const contentId = state.contentId
+  // 倒计时未到点就手动结束 → 不算完成，不写记录（正计时没有固定目标，手动结束即完成）
+  const completed = !targetSec || seconds >= targetSec
   setIdle()
   dispatchEv(FOCUS_BUS_EVENTS.STOP, { seconds, name, contentId, save } satisfies FocusStopInfo)
   if (!save || seconds < 1) return
+  if (!completed) {
+    toast.info('本次专注未完成，未计入记录')
+    return
+  }
   await logToServer(contentId ?? null, seconds, false, name)
 }
 

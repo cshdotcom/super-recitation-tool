@@ -62,6 +62,30 @@ export async function POST(
   }
 }
 
+
+/** PATCH：更新单条消息正文（划重点/取消高亮写回）。 */
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const account = await requireAccount()
+  if (!account) return NextResponse.json({ error: '未登录' }, { status: 401 })
+  try {
+    const { id } = await params
+    const body = await req.json().catch(() => ({}))
+    const msgId = typeof body?.id === 'string' ? body.id : ''
+    const content = typeof body?.content === 'string' ? body.content.slice(0, MAX_CONTENT) : ''
+    if (!msgId || !content) return NextResponse.json({ error: '缺少消息 id 或内容' }, { status: 400 })
+    const msg = await db.chatMessage.findFirst({ where: { id: msgId, conversationId: id } })
+    if (!msg) return NextResponse.json({ error: '消息不存在' }, { status: 404 })
+    const updated = await db.chatMessage.update({ where: { id: msgId }, data: { content } })
+    return NextResponse.json({ ok: true, message: { id: updated.id, content: updated.content } })
+  } catch (err) {
+    console.error('[PATCH /api/conversations/:id/messages] failed:', err)
+    return NextResponse.json({ error: '更新消息失败' }, { status: 500 })
+  }
+}
+
 export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },

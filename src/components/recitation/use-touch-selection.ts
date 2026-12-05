@@ -32,6 +32,8 @@ export interface SelRect {
 export interface TouchSelection {
   /** 选中文本（已 trim） */
   text: string
+  /** 选区所在消息的 data-mid（用于把高亮写回该条消息）。 */
+  mid?: string
   /** 选区包围盒（视口坐标） */
   top: number
   bottom: number
@@ -180,8 +182,14 @@ export function useTouchTextSelection(
       // 手柄锚点限制在视口内（长文本贴边时不会跑出屏幕/超出文字行）
       const clampX = (v: number) =>
         Math.min(Math.max(v, 10), Math.max(10, window.innerWidth - 10))
+      const selEl =
+        range.startContainer instanceof Element
+          ? range.startContainer
+          : range.startContainer.parentElement
+      const mid = selEl?.closest('[data-mid]')?.getAttribute('data-mid') || undefined
       setSel({
         text,
+        mid,
         top: rect.top,
         bottom: rect.bottom,
         left: rect.left,

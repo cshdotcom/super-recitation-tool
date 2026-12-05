@@ -867,7 +867,7 @@ export function ReaderView({
 
   return (
     <>
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4">
+      <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-1 flex-col overflow-x-clip px-4">
         {/* ---------- Top app bar ---------- */}
         <div className="sticky top-0 z-30 -mx-4 border-b border-border bg-background/85 px-4 backdrop-blur">
           {mode === 'editor' ? (
@@ -1014,7 +1014,7 @@ export function ReaderView({
         {/* ---------- 标题卡 ---------- */}
         <section className="mt-4 rounded-2xl bg-muted/60 p-4" aria-label="标题">
           <div className="flex items-center justify-center gap-2">
-            <h1 className="truncate text-center text-xl font-bold">{card.title}</h1>
+            <h1 className="min-w-0 max-w-full break-words text-center text-xl font-bold [overflow-wrap:anywhere]">{card.title}</h1>
             <button
               type="button"
               aria-label="编辑标题"
@@ -1071,7 +1071,7 @@ export function ReaderView({
         {/* ---------- Content ---------- */}
         {/* 涂鸦工具栏已改为 fixed 悬浮在吸底菜单上方（--doodle-bottom 由下方测量注入），
             内容区不再需要 pb-36 占位，画布也永远不会盖住吸底菜单 */}
-        <section className="relative mt-4 min-h-[260px]" aria-label="正文">
+        <section className="relative mt-4 min-h-[260px] min-w-0 max-w-full overflow-x-clip" aria-label="正文">
           <DoodleCanvas
             strokes={card.strokes}
             onStrokesChange={(strokes) => onUpdateCard({ ...card, strokes })}
@@ -1096,8 +1096,18 @@ export function ReaderView({
               selectMenuEnabled
               onSelectionCloze={handleSelectionCloze}
               onSelectionUncloze={handleSelectionUncloze}
-              chunks={mode === 'chunk' ? chunks ?? blockChunks : null}
-              pages={mode === 'chunk' ? null : pages}
+              chunks={
+                mode === 'chunk'
+                  ? (chunks && chunks.length > 0 ? chunks : blockChunks && blockChunks.length > 0 ? blockChunks : null)
+                  : null
+              }
+              pages={
+                mode === 'chunk'
+                  ? null
+                  : pages && pages.length > 0 && pages.some((p) => p.trim())
+                    ? pages
+                    : null
+              }
               onPageChange={(p, total) => setPage(p)}
               revealed={revealed}
               onReveal={handleReveal}

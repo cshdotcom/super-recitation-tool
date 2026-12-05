@@ -14,9 +14,17 @@ import { getSessionUser } from '@/lib/auth'
 
 const NAME_MAX = 30
 
-/** Day key 'YYYY-MM-DD' shifted by the client's timezone (same as /api/focus). */
-function dayKey(d: Date, tzOffsetMin: number): string {
-  return new Date(d.getTime() + tzOffsetMin * 60000).toISOString().slice(0, 10)
+/** 客户端时区下的「今天」→ UTC 起止区间。
+ *  getTimezoneOffset() 对 UTC+8 返回 -480，所以本地墙钟 = UTC - offset；
+ *  本地零点对应的 UTC = Date.UTC(y,m,d) + offset。之前的实现既把偏移加反，
+ *  又拿本地日期字符串当 UTC 零点查，导致凌晨 0-8 点的记录查不到/算到前一天。 */
+function todayRange(now: Date, tzOffsetMin: number): { start: Date; end: Date } {
+  const local = new Date(now.getTime() - tzOffsetMin * 60000)
+  const y = local.getUTCFullYear()
+  const m = local.getUTCMonth()
+  const d = local.getUTCDate()
+  const startMs = Date.UTC(y, m, d) + tzOffsetMin * 60000
+  return { start: new Date(startMs), end: new Date(startMs + 86400000) }
 }
 
 export async function POST(req: NextRequest) {
@@ -67,14 +75,9 @@ export async function GET(req: NextRequest) {
   try {
     const tz = Number(req.nextUrl.searchParams.get('tzOffset') ?? '0')
     const off = Number.isFinite(tz) ? tz : 0
-    const today = dayKey(new Date(), off)
+    const { start, end } = todayRange(new Date(), off)
     const logs = await db.focusLog.findMany({
-      where: {
-        createdAt: {
-          gte: new Date(`${today}T00:00:00.000Z`),
-          lt: new Date(`${today}T23:59:59.999Z`),
-        },
-      },
+      where: { createdAt: { gte: start, lt: end } },
       orderBy: { createdAt: 'asc' },
       take: 200,
     })

@@ -41,6 +41,15 @@ const NAMED_ALIASES: Record<string, string> = {
   yellow: '#ca8a04',
 }
 
+function highlightColorOf(content: string): { color?: string; text: string } {
+  const i = content.indexOf('|')
+  if (i <= 0 || i > 32) return { text: content }
+  const token = content.slice(0, i).trim()
+  const v = NAMED_ALIASES[token.toLowerCase()] ?? token
+  if (!COLOR_VALUE_RE.test(v) || v.toLowerCase() === 'default') return { text: content }
+  return { color: v, text: content.slice(i + 1) }
+}
+
 function clampPx(n: number): number | undefined {
   if (!Number.isFinite(n)) return undefined
   return Math.min(48, Math.max(10, Math.round(n)))
@@ -148,6 +157,8 @@ export interface InlineNode {
   tex?: string
   /** math 是否为展示型 $$…$$ */
   display?: boolean
+  /** 高亮背景色（==#hex|文字== / ==red|文字==） */
+  highlightColor?: string
   /** image 的 alt / src */
   alt?: string
   src?: string
@@ -339,8 +350,13 @@ function parseLevel(s: string, opts: ParseOpts): InlineNode[] {
         if (close4 > i + 4) {
           const content = s.slice(i + 4, close4)
           if (content && !content.includes('\n')) {
+            const hl = highlightColorOf(content)
             pushToken(
-              { kind: 'highlight', children: parseLevel(content, { mode: 'full', mlDollar: opts.mlDollar }) },
+              {
+                kind: 'highlight',
+                highlightColor: hl.color,
+                children: parseLevel(hl.text, { mode: 'full', mlDollar: opts.mlDollar }),
+              },
               close4 + 4,
             )
             continue
@@ -351,8 +367,13 @@ function parseLevel(s: string, opts: ParseOpts): InlineNode[] {
       if (close >= 0) {
         const content = s.slice(i + 2, close)
         if (content && !content.includes('=') && !content.includes('\n')) {
+          const hl = highlightColorOf(content)
           pushToken(
-            { kind: 'highlight', children: parseLevel(content, { mode: 'full', mlDollar: opts.mlDollar }) },
+            {
+              kind: 'highlight',
+              highlightColor: hl.color,
+              children: parseLevel(hl.text, { mode: 'full', mlDollar: opts.mlDollar }),
+            },
             close + 2,
           )
           continue
@@ -531,9 +552,12 @@ function serializeHtml(nodes: InlineNode[], depth: number): string {
       case 'strike':
         out += `<del>${serializeHtml(n.children ?? [], depth + 1)}</del>`
         break
-      case 'highlight':
-        out += `<mark>${serializeHtml(n.children ?? [], depth + 1)}</mark>`
+      case 'highlight': {
+        const bg = n.highlightColor
+        const style = bg ? ` style="background-color:${bg};color:#111827"` : ''
+        out += `<mark${style}>${serializeHtml(n.children ?? [], depth + 1)}</mark>`
         break
+      }
       case 'span': {
         const css = n.style ? spanStyleCss(n.style) : ''
         const inner = serializeHtml(n.children ?? [], depth + 1)

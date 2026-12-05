@@ -406,3 +406,20 @@ model TtsCache {
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
 }
+
+// AI 对话收藏（v2.19.0+）— 对话里任意消息/选中片段都能收藏、取消收藏。
+// messageId 用聊天消息的服务端 id（ChatMessage.id），同一消息可收藏多个片段
+// （segment 为空 = 整条消息；非空 = 选中文字）。
+model ChatFavorite {
+  id               String   @id @default(uuid())
+  conversationId   String
+  messageId        String
+  conversationTitle String  @default("")
+  role             String   @default("assistant")
+  content          String
+  segment          String   @default("")
+  createdAt        DateTime @default(now())
+
+  @@index([conversationId])
+  @@index([messageId])
+}
