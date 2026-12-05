@@ -28,6 +28,7 @@ export async function POST(
         images: Array.isArray(m.images)
           ? JSON.stringify(m.images.filter((x: unknown): x is string => typeof x === 'string').slice(0, 8))
           : '[]',
+        quote: typeof m.quote === 'string' ? m.quote.slice(0, 2000) : '',
       }))
       .filter((m: { content: string }) => m.content.length > 0)
     if (entries.length === 0) {
@@ -38,6 +39,7 @@ export async function POST(
       role: string
       content: string
       images: string
+      quote: string
       createdAt: Date
     }> = []
     for (const e of entries) {
@@ -50,6 +52,7 @@ export async function POST(
         role: m.role,
         content: m.content,
         images: JSON.parse(m.images),
+        quote: m.quote,
         createdAt: m.createdAt.toISOString(),
       })),
     })

@@ -35,6 +35,7 @@ export async function GET(
             return []
           }
         })(),
+        quote: m.quote,
         createdAt: m.createdAt.toISOString(),
       })),
     })

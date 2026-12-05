@@ -117,23 +117,32 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         )
       }
-      // Forward the upload as multipart (undici fetch supports FormData/Blob).
+      // 转发多段表单。response_format 只发最通用的 json：
+      // 多数 OpenAI 兼容转写上游（含 LiteLLM 的 asr 组）只接受 json/text，
+      // 默认带 verbose_json 会被 400 拒绝（bad response_format）。
       const bytes = new Uint8Array(await file.arrayBuffer())
-      const upstream = new FormData()
-      upstream.append(
-        'file',
-        new Blob([bytes], { type: file.type || 'audio/webm' }),
-        file.name || 'audio.webm'
-      )
-      upstream.append('model', settings.model || 'whisper-1')
-      const res = await fetch(
-        `${settings.baseURL.replace(/\/$/, '')}/audio/transcriptions`,
-        {
+      const fileName = file.name || 'audio.webm'
+      const mime = file.type || 'audio/webm'
+      const buildForm = (withFormat: boolean) => {
+        const f = new FormData()
+        f.append('file', new Blob([bytes], { type: mime }), fileName)
+        f.append('model', settings.model || 'whisper-1')
+        if (withFormat) f.append('response_format', 'json')
+        return f
+      }
+      const endpoint = `${settings.baseURL.replace(/\/$/, '')}/audio/transcriptions`
+      const send = (withFormat: boolean) =>
+        fetch(endpoint, {
           method: 'POST',
           headers: { Authorization: `Bearer ${settings.apiKey}` },
-          body: upstream,
-        }
-      )
+          body: buildForm(withFormat),
+        })
+      let res = await send(true)
+      if (!res.ok && res.status === 400) {
+        const detail = await res.clone().text().catch(() => '')
+        // 上游连 response_format=json 都不认（或只接受 text）：去掉该字段重试一次
+        if (/response_format/i.test(detail)) res = await send(false)
+      }
       if (!res.ok) {
         const detail = await res.text().catch(() => '')
         throw new Error(`第三方 ASR 请求失败 (${res.status}): ${detail.slice(0, 200)}`)

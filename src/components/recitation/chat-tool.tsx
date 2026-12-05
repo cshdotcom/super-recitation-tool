@@ -56,6 +56,7 @@ import {
   Pause,
   Pencil,
   Plus,
+  Quote,
   Search,
   Send,
   Settings2,
@@ -79,10 +80,7 @@ import { ImageViewer } from '@/components/recitation/image-viewer'
 import { exportMessages, messagesToMarkdown, safeFileName, type ExportMessage } from '@/lib/conversation-export'
 import { FOLLOWUP_THINKING_KEY } from '@/components/recitation/followup-popover'
 
-import {
-  supportsCustomHighlight,
-  useTouchTextSelection,
-} from '@/components/recitation/use-touch-selection'
+import { useTouchTextSelection } from '@/components/recitation/use-touch-selection'
 import { useServerState } from '@/lib/use-server-state'
 import { cn } from '@/lib/utils'
 import type {
@@ -202,6 +200,8 @@ interface UIMessage {
   role: 'user' | 'assistant'
   content: string
   images?: string[]
+  /** 引用原文（选中文字追问 / 引用追问）：展示时折叠，发给 AI 时前置。 */
+  quote?: string
   /** 对话模式：服务端消息时间（自动补回复的新鲜度判断用）。 */
   createdAt?: string
 }
@@ -219,6 +219,7 @@ interface ServerConvMsg {
   role: 'user' | 'assistant'
   content: string
   images?: string[]
+  quote?: string
   createdAt: string
 }
 
@@ -251,7 +252,8 @@ async function persistMessage(
         cardId,
         mode,
         role: m.role,
-        content: m.content,
+        // 卡片模式没有单独的 quote 列：把引用写进正文，重载后仍能看到引用了什么
+        content: m.quote ? `【引用原文】\n${m.quote}\n\n${m.content}` : m.content,
         images: m.images ?? [],
       }),
     })
@@ -651,6 +653,8 @@ function SelectionToolbar({
   const latestRef = React.useRef({ disabled, resolveMessage, canSelectMessages })
   const barRef = React.useRef<SelectionBarState | null>(null)
   const msgMenuRef = React.useRef<MessageMenuState | null>(null)
+  /** 当前按下的菜单项 key：触屏用 pointerup 触发，避免 click 被选区塌陷吞掉。 */
+  const pressedItemRef = React.useRef<string | null>(null)
 
   const engine = useTouchTextSelection(containerRef, engineOn && !disabled)
   /** 浮层被手指拖开的偏移：存服务端 /api/state（换设备也在），localStorage 只做镜像。 */
@@ -718,7 +722,9 @@ function SelectionToolbar({
         (navigator.maxTouchPoints ?? 0) > 0)
     setIsTouch(touch)
     coarseRef.current = touch
-    setEngineOn(touch && supportsCustomHighlight())
+    // 高亮改由自绘矩形层渲染（不依赖 CSS Custom Highlight），
+    // 因此所有触屏内核都走同一套自研选区，彻底避开系统选区的双套冲突。
+    setEngineOn(touch)
     return () => setMounted(false)
   }, [])
 
@@ -730,7 +736,13 @@ function SelectionToolbar({
     el.style.setProperty('user-select', on ? 'none' : '')
     el.style.setProperty('-webkit-user-select', on ? 'none' : '')
     el.style.setProperty('-webkit-touch-callout', on ? 'none' : '')
+    // 再补一道：部分安卓 WebView 在 user-select:none 下仍会派发 selectstart
+    const onSelectStart = (e: Event) => {
+      if (on) e.preventDefault()
+    }
+    el.addEventListener('selectstart', onSelectStart)
     return () => {
+      el.removeEventListener('selectstart', onSelectStart)
       el.style.removeProperty('user-select')
       el.style.removeProperty('-webkit-user-select')
       el.style.removeProperty('-webkit-touch-callout')
@@ -1228,37 +1240,54 @@ function SelectionToolbar({
 
   return createPortal(
     <>
-      {/* 自研选区的两端泪滴手柄（只在对触屏取得选区时出现） */}
+      {/* 自绘高亮层：不依赖 CSS Custom Highlight（旧内核对 ::highlight 不支持），
+          用选区每一行的矩形铺一层半透明蓝，任何浏览器/WebView 都能看到高亮。 */}
+      {engine.rects.length > 0 && (
+        <div
+          data-toolbar-root="highlight"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-[92]"
+        >
+          {engine.rects.map((r, i) => (
+            <div
+              key={i}
+              className="absolute rounded-[3px] bg-sky-400/30"
+              style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
+            />
+          ))}
+        </div>
+      )}
       {touchSel && (
         <>
+          {/* 起点泪滴：40×48 触控区，蓝点贴住选区首字左上角 */}
           <div
             data-toolbar-root="handle"
             role="button"
             aria-label="调整选区起点"
-            className="fixed z-[94] -mt-7 flex h-7 w-6 cursor-grab touch-none select-none items-start justify-center active:cursor-grabbing"
-            style={{ left: touchSel.start.x - 12, top: touchSel.start.y }}
+            className="pointer-events-auto fixed z-[94] h-12 w-10 cursor-grab touch-none select-none active:cursor-grabbing"
+            style={{ left: touchSel.start.x - 20, top: touchSel.start.y - 46 }}
             onPointerDown={engine.beginDrag('start')}
             onPointerMove={engine.moveDrag}
             onPointerUp={engine.endDrag}
             onPointerCancel={engine.endDrag}
           >
-            <span className="pointer-events-none h-2 w-0.5 rounded-full bg-sky-500" />
-            <span className="pointer-events-none absolute top-2 size-3.5 rounded-full border-2 border-white bg-sky-500 shadow-md" />
-            <span className="pointer-events-none absolute top-0 size-6 rounded-full" />
+            <span className="pointer-events-none absolute bottom-2 left-1/2 h-6 w-0.5 -translate-x-1/2 rounded-full bg-sky-500" />
+            <span className="pointer-events-none absolute bottom-0 left-1/2 size-4 -translate-x-1/2 rounded-full border-2 border-white bg-sky-500 shadow-md" />
           </div>
+          {/* 终点泪滴：蓝点贴住选区末字右下角 */}
           <div
             data-toolbar-root="handle"
             role="button"
             aria-label="调整选区终点"
-            className="fixed z-[94] mt-0 flex h-7 w-6 cursor-grab touch-none select-none items-end justify-center active:cursor-grabbing"
-            style={{ left: touchSel.end.x - 12, top: touchSel.end.y }}
+            className="pointer-events-auto fixed z-[94] h-12 w-10 cursor-grab touch-none select-none active:cursor-grabbing"
+            style={{ left: touchSel.end.x - 20, top: touchSel.end.y }}
             onPointerDown={engine.beginDrag('end')}
             onPointerMove={engine.moveDrag}
             onPointerUp={engine.endDrag}
             onPointerCancel={engine.endDrag}
           >
-            <span className="pointer-events-none h-2 w-0.5 rounded-full bg-sky-500" />
-            <span className="pointer-events-none absolute bottom-2 size-3.5 rounded-full border-2 border-white bg-sky-500 shadow-md" />
+            <span className="pointer-events-none absolute left-1/2 top-0 size-4 -translate-x-1/2 rounded-full border-2 border-white bg-sky-500 shadow-md" />
+            <span className="pointer-events-none absolute left-1/2 top-2 h-6 w-0.5 -translate-x-1/2 rounded-full bg-sky-500" />
           </div>
         </>
       )}
@@ -1288,11 +1317,29 @@ function SelectionToolbar({
               type="button"
               role="menuitem"
               onMouseDown={(e) => e.preventDefault()}
-              onPointerDown={() => {
+              onPointerDown={(e) => {
                 // 保住 700ms 的点击窗口，系统选区塌陷/自研选区重建都不收浮层
                 tbGuardUntilRef.current = Date.now() + 700
+                pressedItemRef.current = a.key
+                // 触屏：压掉随后的兼容 click，改为 pointerup 触发一次
+                if (e.pointerType !== 'mouse') e.preventDefault()
               }}
-              onClick={a.onClick}
+              onPointerUp={(e) => {
+                if (pressedItemRef.current !== a.key) return
+                pressedItemRef.current = null
+                if (e.pointerType !== 'mouse') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  a.onClick()
+                }
+              }}
+              onPointerCancel={() => {
+                if (pressedItemRef.current === a.key) pressedItemRef.current = null
+              }}
+              onClick={(e) => {
+                // 键盘（detail === 0）或鼠标路径：点击一次
+                if (e.detail === 0) a.onClick()
+              }}
               className={cn(
                 'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors',
                 a.danger ? 'text-red-400 hover:bg-red-500/15' : 'text-zinc-100 hover:bg-white/10',
@@ -1325,6 +1372,8 @@ export function ChatTool({
   const [askAnswered, setAskAnswered] = React.useState<Record<string, string>>({})
   const [copiedId, setCopiedId] = React.useState<string | null>(null)
   const [input, setInput] = React.useState('')
+  /** 引用原文（选中文字追问）：不做独立弹窗，直接挂在输入框上方，随下一条消息发送。 */
+  const [quoted, setQuoted] = React.useState<string | null>(null)
   const [pending, setPending] = React.useState<PendingImage[]>([])
   const [loading, setLoading] = React.useState(false)
   /** 服务端历史是否已加载完成（防止自动打招呼与历史重复）。 */
@@ -1615,7 +1664,7 @@ export function ChatTool({
       // supervise mode (allowImages=false) strips images entirely
       const payload: ChatMessage[] = windowMsgs.map((m) => ({
         role: m.role,
-        content: m.content,
+        content: m.quote ? `【引用原文】\n${m.quote}\n\n${m.content}` : m.content,
         ...(allowImages && m.images && m.images.length > 0
           ? { images: m.images }
           : {}),
@@ -1652,6 +1701,7 @@ export function ChatTool({
               role: m.role,
               content: m.content,
               ...(m.images && m.images.length > 0 ? { images: m.images } : {}),
+              ...(m.quote ? { quote: m.quote } : {}),
             })),
           }),
         })
@@ -1860,6 +1910,7 @@ export function ChatTool({
             content: m.content,
             createdAt: m.createdAt,
             ...(m.images && m.images.length > 0 ? { images: m.images } : {}),
+            ...(m.quote ? { quote: m.quote } : {}),
           }))
           setMessages(list)
           if (list.length > 0) seededRef.current = true
@@ -1974,16 +2025,19 @@ export function ChatTool({
         toast.error('请先选择一张有内容的背书卡')
         return
       }
+      const quote = quoted?.trim() || undefined
       idRef.current += 1
       const userMsg: UIMessage = {
         id: `u-${idRef.current}-${Date.now().toString(36)}`,
         role: 'user',
         content: trimmed,
         ...(imgs.length > 0 ? { images: imgs } : {}),
+        ...(quote ? { quote } : {}),
       }
       const nextMessages: UIMessage[] = [...messages, userMsg]
       setMessages(nextMessages)
       setInput('')
+      setQuoted(null)
       setPending([])
       setLoading(true)
       try {
@@ -2017,7 +2071,7 @@ export function ChatTool({
         // supervise mode (allowImages=false) strips images entirely
         const payload: ChatMessage[] = nextMessages.map((m) => ({
           role: m.role,
-          content: m.content,
+          content: m.quote ? `【引用原文】\n${m.quote}\n\n${m.content}` : m.content,
           ...(allowImages && m.images && m.images.length > 0
             ? { images: m.images }
             : {}),
@@ -2078,6 +2132,7 @@ export function ChatTool({
       content,
       mode,
       allowImages,
+      quoted,
       tts.speak,
       resolveConvContent,
       requestReply,
@@ -2274,25 +2329,17 @@ export function ChatTool({
   }
 
   /**
-   * 追问选中文字：对话模式 → 派发 `app:followup` 弹全局追问层（模板追问 +
-   * 当前对话接续）；卡片模式 → 预填输入框「关于「…」：」并聚焦。
+   * 追问选中文字：不弹独立窗口（原来的全局追问层会跳出当前对话）。
+   * 改为把引用挂在输入框上方，用户直接在原对话里接着问；发送时随消息入库
+   * 并前置给 AI，气泡里以「引用」折叠块展示。
    */
   const handleSelectionFollowup = (text: string) => {
-    const t = text.trim()
+    const t = text.replace(/\u00a0/g, ' ').trim()
     if (!t) return
-    const cid = convIdRef.current
-    if (cid) {
-      window.dispatchEvent(
-        new CustomEvent('app:followup', {
-          detail: { text: t.slice(0, 2000), source: 'chat', conversationId: cid },
-        }),
-      )
-      return
-    }
-    const quote = t.replace(/\s+/g, ' ').slice(0, 60)
-    setInput(`关于「${quote}${t.length > 60 ? '…' : ''}」：`)
+    setQuoted(t.slice(0, 2000))
+    setInput('')
     window.setTimeout(() => inputRef.current?.focus(), 60)
-    toast.info('已引用选中内容，输入你的问题吧')
+    toast.info('已引用，接着问就行')
   }
 
   /** 长按/右键菜单：按 data-mid 反查消息。 */
@@ -2359,7 +2406,7 @@ export function ChatTool({
         }
         break
       case 'followup': {
-        const quote = msg.content.replace(/\s+/g, ' ').trim().slice(0, 120)
+        const quote = msg.content.trim().slice(0, 2000)
         if (quote) handleSelectionFollowup(quote)
         break
       }
@@ -3173,7 +3220,7 @@ export function ChatTool({
                 {m.role === 'user' ? (
                   <div
                     className={cn(
-                      'max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm leading-relaxed text-primary-foreground [-webkit-touch-callout:none] [user-select:text] select-text',
+                      'max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm leading-relaxed text-primary-foreground [-webkit-touch-callout:none]',
                       selectMode && 'pointer-events-none',
                     )}
                   >
@@ -3196,12 +3243,15 @@ export function ChatTool({
                         ))}
                       </div>
                     )}
+                    {m.quote ? (
+                      <QuoteBlock text={m.quote} tone="user" />
+                    ) : null}
                     {m.content}
                   </div>
                 ) : (
                   <div
                     className={cn(
-                      'flex w-full flex-col items-start gap-1 [-webkit-touch-callout:none] [user-select:text] select-text',
+                      'flex w-full flex-col items-start gap-1 [-webkit-touch-callout:none]',
                       selectMode && 'pointer-events-none',
                     )}
                   >
@@ -3305,6 +3355,27 @@ export function ChatTool({
         canSelectMessages={inConvMode}
         speakingMessageId={speakingId}
       />
+
+      {/* 引用原文（选中文字追问）：挂在输入框上方，不弹独立窗口 */}
+      {quoted && (
+        <div className="mx-1 flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-1.5">
+          <Quote className="mt-0.5 size-3.5 shrink-0 text-emerald-600" strokeWidth={2} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-medium text-emerald-700">引用</div>
+            <div className="line-clamp-2 whitespace-pre-wrap break-words text-[12px] leading-snug text-muted-foreground">
+              {quoted}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="取消引用"
+            onClick={() => setQuoted(null)}
+            className="relative -mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-1.5 after:rounded-full after:content-[''] hover:bg-muted"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* pending image thumbnails */}
       {allowImages && pending.length > 0 && (
@@ -3515,6 +3586,46 @@ export function ChatTool({
     )
   }
   return chatSurface
+}
+
+/** 气泡里的引用块：默认折起两行（像豆包），点一下展开全文。 */
+function QuoteBlock({ text, tone }: { text: string; tone: 'user' | 'assistant' }) {
+  const [open, setOpen] = React.useState(false)
+  const long = text.length > 48 || text.includes('\n')
+  return (
+    <div
+      className={cn(
+        'mb-1.5 w-full max-w-[260px] rounded-lg border-l-2 px-2 py-1 text-left',
+        tone === 'user'
+          ? 'border-white/60 bg-white/15 text-primary-foreground/90'
+          : 'border-emerald-500/70 bg-muted text-muted-foreground',
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={open ? '收起引用' : '展开引用'}
+        className="flex w-full items-start gap-1"
+      >
+        <Quote className="mt-0.5 size-3 shrink-0 opacity-70" strokeWidth={2} />
+        <span
+          className={cn(
+            'min-w-0 flex-1 whitespace-pre-wrap break-words text-[12px] leading-snug',
+            !open && 'line-clamp-2',
+          )}
+        >
+          {text}
+        </span>
+        {long && (
+          <ChevronRight
+            className={cn('mt-0.5 size-3 shrink-0 opacity-60 transition-transform', open && 'rotate-90')}
+            strokeWidth={2}
+          />
+        )}
+      </button>
+    </div>
+  )
 }
 
 function Dot({ delay }: { delay: string }) {

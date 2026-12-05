@@ -78,3 +78,4 @@ server.log
 # local sqlite dev database
 prisma/dev.db
 prisma/dev.db-journal
+prisma/**/*.db

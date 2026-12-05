@@ -5,20 +5,28 @@
 // 为什么不用系统选区：安卓/iOS 的原生长按选区手柄又小又漂，长按还会弹系统菜单，
 // 和自定义浮层抢事件——这正是「两个块重复、都点不动」的根因。
 // 这里改为：容器关掉系统选择 → 长按自己算起始词 → 泪滴手柄自由拉伸 →
-// 用 CSS Custom Highlight API 画高亮（不改 DOM，不会破坏 markdown/代码块）。
+// 用「选区矩形 + 绝对定位色块」画高亮（不改 DOM，也不依赖 CSS Custom Highlight）。
 //
 // 能力：
 //   • 长按取词（中英混排按「字母/数字/CJK 连串」取，最长 24 字）
 //   • 两端泪滴手柄自由拉伸/收缩，拖到容器上下边缘自动滚动续选
 //   • 选区随容器滚动实时跟随（Range 是活的，只重算坐标）
-//   • 松手回调整段文本与首尾坐标，供浮层定位
-//   • 不支持 Highlight API 的旧内核自动降级为系统选区（不阻断功能）
+//   • 松手回调整段文本、首尾坐标与高亮矩形，供浮层/高亮层定位
+//   • 不依赖 CSS Custom Highlight：旧内核（iOS < 17.2、部分安卓 WebView）同样可用
 
 import * as React from 'react'
 
 export interface SelPoint {
   x: number
   y: number
+}
+
+/** 选区在视口上覆盖的矩形（自绘高亮层用；不依赖 CSS Custom Highlight）。 */
+export interface SelRect {
+  left: number
+  top: number
+  width: number
+  height: number
 }
 
 export interface TouchSelection {
@@ -39,43 +47,9 @@ interface Boundary {
   offset: number
 }
 
-const HIGHLIGHT_NAME = 'sb-touch-selection'
 /** 手柄拖到容器上下边缘多少 px 内开始自动滚动 */
 const AUTOSCROLL_EDGE = 72
 const AUTOSCROLL_STEP = 14
-
-type HighlightCtor = new (...ranges: Range[]) => unknown
-interface HighlightRegistry {
-  set: (name: string, value: unknown) => void
-  delete: (name: string) => boolean
-}
-
-/** 高亮样式用运行时注入：Lightning CSS 不认 ::highlight 伪元素，写在 globals.css 会被丢掉。 */
-function ensureHighlightStyle() {
-  if (typeof document === 'undefined') return
-  if (document.getElementById('sb-touch-selection-style')) return
-  const style = document.createElement('style')
-  style.id = 'sb-touch-selection-style'
-  style.textContent =
-    '::highlight(sb-touch-selection){background-color:rgba(14,165,233,.28);color:inherit;}'
-  document.head.appendChild(style)
-}
-
-function getHighlightRegistry(): HighlightRegistry | null {
-  if (typeof CSS === 'undefined') return null
-  const reg = (CSS as unknown as { highlights?: HighlightRegistry }).highlights
-  return reg ?? null
-}
-
-function getHighlightCtor(): HighlightCtor | null {
-  const G = globalThis as unknown as { Highlight?: HighlightCtor }
-  return G.Highlight ?? null
-}
-
-/** 当前内核是否支持 CSS Custom Highlight（Chrome 105+ / Safari 17.2+）。 */
-export function supportsCustomHighlight(): boolean {
-  return !!getHighlightRegistry() && !!getHighlightCtor()
-}
 
 /** 视口坐标 → 文档插入点（跨内核兼容，并保证落在容器内）。 */
 function caretFromPoint(x: number, y: number, root: HTMLElement): Boundary | null {
@@ -100,8 +74,16 @@ function caretFromPoint(x: number, y: number, root: HTMLElement): Boundary | nul
     }
   }
   if (!node || !root.contains(node)) return null
-  // 落在元素节点（空白/内边距/图片）上：视为没有点中文字，交给消息菜单
-  if (node.nodeType !== Node.TEXT_NODE) return null
+  // 落在元素节点（空白/内边距/图片）上：先试着在它内部找最近的可选文字，
+  // 找不到再视为没点中文字（交给消息菜单）。
+  if (node.nodeType !== Node.TEXT_NODE) {
+    const el = node as Element
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    let t = walker.nextNode() as Text | null
+    while (t && !t.data.trim()) t = walker.nextNode() as Text | null
+    if (!t) return null
+    return { node: t, offset: 0 }
+  }
   return { node, offset }
 }
 
@@ -138,6 +120,8 @@ function buildRange(a: Boundary, b: Boundary): Range {
 
 export interface UseTouchSelectionResult {
   sel: TouchSelection | null
+  /** 高亮矩形（视口坐标，随滚动/拖柄实时更新） */
+  rects: SelRect[]
   dragging: boolean
   /** 长按取词；点到的位置没有文字时返回 false（交给消息菜单） */
   selectAtPoint: (x: number, y: number) => boolean
@@ -154,6 +138,7 @@ export function useTouchTextSelection(
   enabled: boolean,
 ): UseTouchSelectionResult {
   const [sel, setSel] = React.useState<TouchSelection | null>(null)
+  const [rects, setRects] = React.useState<SelRect[]>([])
   const [dragging, setDragging] = React.useState(false)
   const rangeRef = React.useRef<Range | null>(null)
   const anchorRef = React.useRef<Boundary | null>(null)
@@ -165,36 +150,29 @@ export function useTouchTextSelection(
     enabledRef.current = enabled
   }, [enabled])
 
-  const paint = React.useCallback((range: Range | null) => {
-    const reg = getHighlightRegistry()
-    if (!reg) return
-    if (!range) {
-      reg.delete(HIGHLIGHT_NAME)
-      return
-    }
-    const Ctor = getHighlightCtor()
-    if (!Ctor) return
-    ensureHighlightStyle()
-    try {
-      reg.set(HIGHLIGHT_NAME, new Ctor(range.cloneRange()))
-    } catch {
-      /* 内核拒绝时忽略（不影响文本选择本身） */
-    }
-  }, [])
-
   const apply = React.useCallback(
     (range: Range | null) => {
       const text = range ? range.toString().replace(/\u00a0/g, ' ').trim() : ''
       if (!range || !text) {
         rangeRef.current = null
-        paint(null)
         setSel(null)
+        setRects([])
         return
       }
       rangeRef.current = range
-      paint(range)
       const rect = range.getBoundingClientRect()
-      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0)
+      const clientRects = Array.from(range.getClientRects()).filter(
+        (r) => r.width > 0 && r.height > 0,
+      )
+      setRects(
+        clientRects.map((r) => ({
+          left: r.left,
+          top: r.top,
+          width: r.width,
+          height: r.height,
+        })),
+      )
+      const rects = clientRects.length ? clientRects : [rect]
       const first = rects[0] ?? rect
       const last = rects[rects.length - 1] ?? rect
       setSel({
@@ -207,7 +185,7 @@ export function useTouchTextSelection(
         end: { x: last.right, y: last.bottom },
       })
     },
-    [paint],
+    [],
   )
 
   const clear = React.useCallback(() => {
@@ -308,12 +286,18 @@ export function useTouchTextSelection(
     [startAutoScroll],
   )
 
+  /** 拖柄时的重排帧：每帧最多解析一次插入点，避免每次 pointermove 都 setState 卡顿。 */
+  const dragRafRef = React.useRef<number | null>(null)
   const moveDrag = React.useCallback(
     (e: React.PointerEvent) => {
       if (!dragRef.current) return
       e.preventDefault()
       pointerRef.current = { x: e.clientX, y: e.clientY }
-      resolveDrag()
+      if (dragRafRef.current !== null) return
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null
+        resolveDrag()
+      })
     },
     [resolveDrag],
   )
@@ -325,6 +309,10 @@ export function useTouchTextSelection(
       dragRef.current = null
       setDragging(false)
       stopAutoScroll()
+      if (dragRafRef.current !== null) {
+        window.cancelAnimationFrame(dragRafRef.current)
+        dragRafRef.current = null
+      }
       pointerRef.current = null
       anchorRef.current = null
       try {
@@ -341,12 +329,9 @@ export function useTouchTextSelection(
     [stopAutoScroll],
   )
 
-  // 组件卸载 / 关闭选择时清掉高亮，避免残影
-  React.useEffect(() => () => paint(null), [paint])
-
   // 稳定引用：调用方把返回对象放进 effect 依赖时不会每次渲染都重订阅
   return React.useMemo(
-    () => ({ sel, dragging, selectAtPoint, clear, refresh, beginDrag, moveDrag, endDrag }),
-    [sel, dragging, selectAtPoint, clear, refresh, beginDrag, moveDrag, endDrag],
+    () => ({ sel, rects, dragging, selectAtPoint, clear, refresh, beginDrag, moveDrag, endDrag }),
+    [sel, rects, dragging, selectAtPoint, clear, refresh, beginDrag, moveDrag, endDrag],
   )
 }

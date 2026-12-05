@@ -228,6 +228,8 @@ model ChatMessage {
   role           String // user | assistant
   content        String
   images         String   @default("[]") // JSON string[]（dataURL，压缩后）
+  // 引用原文（选中文字追问）：列表折叠展示，发给 AI 时前置到 content
+  quote          String   @default("")
   createdAt      DateTime @default(now())
 }
 

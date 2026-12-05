@@ -228,6 +228,21 @@ export function ReaderView({
   const [originalOpen, setOriginalOpen] = React.useState(false)
   const [aiTitle, setAiTitle] = React.useState<string | null>(null)
   const [aiTitleLoading, setAiTitleLoading] = React.useState(false)
+  // 区块标题（每个 AI 分块各一条）：存云端，按卡片隔离；可整篇隐藏
+  const [chunkTitleMap, setChunkTitleMap] = useServerState<Record<string, string>>(
+    `card:${card.id}:chunk-titles`,
+    {},
+  )
+  const [chunkTitlesVisible, setChunkTitlesVisible] = useServerState<boolean>(
+    `card:${card.id}:chunk-titles-visible`,
+    true,
+  )
+  const [chunkTitlesLoading, setChunkTitlesLoading] = React.useState(false)
+  /** 折叠成「先想再看」的区块（只显示核心标题 + 查看原文）。 */
+  const [collapsedChunks, setCollapsedChunks] = React.useState<Set<number>>(new Set())
+  const [chunkTitleEdit, setChunkTitleEdit] = React.useState<{ index: number; draft: string } | null>(
+    null,
+  )
   const [titleEditOpen, setTitleEditOpen] = React.useState(false)
   const [titleDraft, setTitleDraft] = React.useState('')
   // 单书复习算法配置面板（本书覆盖全局默认）
@@ -686,6 +701,66 @@ export function ReaderView({
     }
   }, [card.content])
 
+  /** 当前生效的分块（AI 分块优先，其次编辑器分块）。 */
+  const activeChunks = React.useMemo(
+    () => (mode === 'chunk' ? chunks ?? blockChunks ?? null : null),
+    [mode, chunks, blockChunks],
+  )
+
+  /** 为每个区块生成一条小标题（按块，而不是整篇一条）。 */
+  const handleAiChunkTitles = React.useCallback(async () => {
+    const list = activeChunks
+    if (!list || list.length === 0) {
+      toast.info('先打开「AI快速分块」，分好块后就能给每块生成标题')
+      return
+    }
+    setChunkTitlesLoading(true)
+    try {
+      const res = await fetch('/api/title', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chunks: list }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { titles?: string[]; error?: string }
+      if (!res.ok) throw new Error(data.error || '生成失败')
+      const titles = Array.isArray(data.titles) ? data.titles : []
+      const next: Record<string, string> = {}
+      titles.forEach((t, i) => {
+        if (typeof t === 'string' && t.trim()) next[String(i)] = t.trim()
+      })
+      setChunkTitleMap(next)
+      setChunkTitlesVisible(true)
+      toast.success(`已生成 ${Object.keys(next).length} 个区块标题`)
+    } catch (err) {
+      toast.error('生成区块标题失败：' + (err instanceof Error ? err.message : '未知错误'))
+    } finally {
+      setChunkTitlesLoading(false)
+    }
+  }, [activeChunks, setChunkTitleMap, setChunkTitlesVisible])
+
+  /** 单个区块：正文 ↔ 核心标题（先想再看）。 */
+  const toggleChunkCollapse = React.useCallback((index: number) => {
+    setCollapsedChunks((prev) => {
+      const next = new Set(prev)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
+  }, [])
+
+  const saveChunkTitle = () => {
+    if (!chunkTitleEdit) return
+    const t = chunkTitleEdit.draft.trim().slice(0, 30)
+    setChunkTitleMap((prev) => {
+      const next = { ...prev }
+      if (t) next[String(chunkTitleEdit.index)] = t
+      else delete next[String(chunkTitleEdit.index)]
+      return next
+    })
+    setChunkTitleEdit(null)
+    toast.success(t ? '区块标题已更新' : '已清除该区块标题')
+  }
+
   const openTitleEdit = (initial: string) => {
     setTitleDraft(initial)
     setTitleEditOpen(true)
@@ -989,6 +1064,13 @@ export function ReaderView({
               onToggleKeyword={handleToggleKeyword}
               onRemoveKeyword={handleRemoveKeyword}
               speakText={handleSpeakSelection}
+              chunkTitles={chunkTitleMap}
+              chunkTitlesVisible={chunkTitlesVisible}
+              collapsedChunks={collapsedChunks}
+              onToggleChunkCollapse={toggleChunkCollapse}
+              onEditChunkTitle={(i) =>
+                setChunkTitleEdit({ index: i, draft: chunkTitleMap[String(i)] ?? '' })
+              }
             />
           )}
 
@@ -1056,7 +1138,7 @@ export function ReaderView({
 
         {/* ---------- AI title card ---------- */}
         <section className="mt-4 rounded-2xl border border-border bg-card p-4" aria-label="AI 标题">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -1071,6 +1153,40 @@ export function ReaderView({
               )}
               AI生成标题
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 rounded-full border border-emerald-600/40 px-3 text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-700"
+              onClick={() => void handleAiChunkTitles()}
+              disabled={chunkTitlesLoading}
+              title={
+                activeChunks && activeChunks.length > 0
+                  ? `给这 ${activeChunks.length} 个区块各生成一条标题`
+                  : '先打开「AI快速分块」'
+              }
+            >
+              {chunkTitlesLoading ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <LayoutGrid className="size-3.5" strokeWidth={1.75} />
+              )}
+              AI生成区块标题
+            </Button>
+            {Object.keys(chunkTitleMap).length > 0 && (
+              <button
+                type="button"
+                aria-pressed={chunkTitlesVisible}
+                onClick={() => setChunkTitlesVisible((v) => !v)}
+                className="flex h-8 items-center gap-1 rounded-full border border-border px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {chunkTitlesVisible ? (
+                  <Eye className="size-3.5" strokeWidth={1.75} />
+                ) : (
+                  <EyeOff className="size-3.5" strokeWidth={1.75} />
+                )}
+                {chunkTitlesVisible ? '隐藏区块标题' : '显示区块标题'}
+              </button>
+            )}
           </div>
           {aiTitle && (
             <div className="mt-2 flex items-center justify-center gap-2">
@@ -1084,6 +1200,11 @@ export function ReaderView({
                 <Pencil className="size-3.5" strokeWidth={1.75} />
               </button>
             </div>
+          )}
+          {Object.keys(chunkTitleMap).length > 0 && activeChunks && (
+            <p className="mt-2 text-center text-[11px] text-muted-foreground">
+              每个区块下方都有各自的标题；点标题右侧的 ⌄ 可折叠成「先想再看」，点「查看原文」再展开。
+            </p>
           )}
         </section>
 
@@ -1379,6 +1500,43 @@ export function ReaderView({
       />
 
       <ShareDialog card={card} open={shareOpen} onOpenChange={setShareOpen} />
+
+      {/* 编辑单个区块标题 */}
+      <Dialog
+        open={!!chunkTitleEdit}
+        onOpenChange={(o) => {
+          if (!o) setChunkTitleEdit(null)
+        }}
+      >
+        <DialogContent className="z-[80] rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>编辑区块标题</DialogTitle>
+            <DialogDescription>
+              第 {(chunkTitleEdit?.index ?? 0) + 1} 块 · 留空可清除该块标题
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={chunkTitleEdit?.draft ?? ''}
+            onChange={(e) =>
+              setChunkTitleEdit((prev) => (prev ? { ...prev, draft: e.target.value } : prev))
+            }
+            placeholder="4-12 字，概括这一块"
+            aria-label="区块标题"
+            className="h-10 rounded-xl"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) saveChunkTitle()
+            }}
+          />
+          <DialogFooter>
+            <Button variant="outline" className="rounded-full" onClick={() => setChunkTitleEdit(null)}>
+              取消
+            </Button>
+            <Button className="rounded-full" onClick={saveChunkTitle}>
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 本书复习算法配置（单卡覆盖全局默认） */}
       <AlgorithmConfigDialog

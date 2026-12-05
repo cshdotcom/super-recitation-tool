@@ -2,7 +2,8 @@
 
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { Copy, Eraser, Eye, Flag, GripVertical, RotateCcw, Volume2 } from 'lucide-react'
+import { Copy, Eraser, Eye, EyeOff, Flag, GripVertical, Pencil, RotateCcw, Volume2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 
 import { cn } from '@/lib/utils'
@@ -293,6 +294,14 @@ interface ClozeTextProps {
   readOnly?: boolean
   /** 覆盖内部朗读实现（默认浏览器 speechSynthesis；登录用户传默认配置引擎）。 */
   speakText?: (text: string) => void
+  /** 每个区块的 AI 小标题（key = 区块序号）——渲染在区块下方，可隐藏。 */
+  chunkTitles?: Record<string, string> | null
+  /** 是否显示区块标题（用户可在设置里一键隐藏）。 */
+  chunkTitlesVisible?: boolean
+  /** 已折叠为「先想再看」的区块序号：只显示标题 + 查看原文按钮。 */
+  collapsedChunks?: Set<number> | null
+  onToggleChunkCollapse?: (index: number) => void
+  onEditChunkTitle?: (index: number) => void
 }
 
 interface BlankPos {
@@ -328,6 +337,11 @@ export function ClozeText({
   onMenuAction,
   readOnly = false,
   speakText: speakTextProp,
+  chunkTitles = null,
+  chunkTitlesVisible = true,
+  collapsedChunks = null,
+  onToggleChunkCollapse,
+  onEditChunkTitle,
 }: ClozeTextProps) {
   const containerRef = React.useRef<HTMLDivElement>(null)
   const rootRef = React.useRef<HTMLDivElement>(null)
@@ -1914,21 +1928,82 @@ export function ClozeText({
     const body = ctx.blocks.map((b, i) => renderBlock(b, i))
 
     if (ctx.chunkIndex !== null) {
+      const ci = ctx.chunkIndex
+      const title = (chunkTitles?.[String(ci)] ?? '').trim()
+      const collapsed = !!collapsedChunks?.has(ci)
       return (
         <div
           key={srcKey}
-          data-toc-chunk={ctx.chunkIndex}
+          data-toc-chunk={ci}
           className="rounded-xl border border-border bg-card p-4 shadow-sm"
         >
           <div className="mb-2 flex items-center gap-2">
             <span className="flex size-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
-              {ctx.chunkIndex + 1}
+              {ci + 1}
             </span>
             <span className="text-xs text-muted-foreground">
-              第 {ctx.chunkIndex + 1} 块 · {src.length} 字
+              第 {ci + 1} 块 · {src.length} 字
             </span>
           </div>
-          {wrap(body)}
+
+          {collapsed ? (
+            /* 核心标题模式：只留标题，先在心里过一遍，再点开核对原文 */
+            <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-emerald-600/40 bg-emerald-500/5 px-4 py-7 text-center">
+              <span className="rounded-full bg-emerald-600/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                核心标题
+              </span>
+              <p className="text-base font-bold leading-snug text-foreground">
+                {title || `第 ${ci + 1} 块`}
+              </p>
+              <p className="text-xs text-muted-foreground">先在心里背一遍，再核对原文</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-1 h-8 rounded-full px-3 text-xs"
+                onClick={() => onToggleChunkCollapse?.(ci)}
+              >
+                <Eye className="mr-1 size-3.5" strokeWidth={1.75} />
+                查看原文
+              </Button>
+            </div>
+          ) : (
+            wrap(body)
+          )}
+
+          {/* 区块标题：每个区块各一条，列在区块下方；可整篇隐藏 */}
+          {chunkTitlesVisible && title && (
+            <div className="mt-3 flex items-start gap-2 border-t border-border/70 pt-2">
+              <span className="mt-0.5 shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                区块标题
+              </span>
+              <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-foreground/90">
+                {title}
+              </p>
+              {!collapsed && onToggleChunkCollapse && (
+                <button
+                  type="button"
+                  aria-label={`把第 ${ci + 1} 块折叠成核心标题`}
+                  title="先想再看：折叠正文，只留标题"
+                  onClick={() => onToggleChunkCollapse(ci)}
+                  className="relative flex h-6 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[11px] text-emerald-700 after:absolute after:-inset-y-1.5 after:inset-x-0 after:rounded-full after:content-[''] hover:bg-emerald-500/10"
+                >
+                  <EyeOff className="size-3" strokeWidth={1.75} />
+                  先想再看
+                </button>
+              )}
+              {onEditChunkTitle && (
+                <button
+                  type="button"
+                  aria-label={`编辑第 ${ci + 1} 块的标题`}
+                  onClick={() => onEditChunkTitle(ci)}
+                  className="relative flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-1.5 after:rounded-full after:content-[''] hover:bg-muted hover:text-foreground"
+                >
+                  <Pencil className="size-3" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )
     }
