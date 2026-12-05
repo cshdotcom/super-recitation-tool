@@ -1458,7 +1458,7 @@ export function SettingsSheet({
                         onChange={(e) =>
                           setVoiceDraft((d) => ({ ...d, ttsVoice: e.target.value }))
                         }
-                        placeholder="音色 id，如 alloy / zh-CN-XiaoxiaoNeural / longxiaochun"
+                        placeholder="音色 id，如 alloy@fr-FR / zh-CN-XiaoxiaoNeural / longxiaochun"
                         className="h-10 rounded-xl"
                       />
                       <Input
@@ -1470,7 +1470,7 @@ export function SettingsSheet({
                         className="h-9 rounded-xl"
                       />
                       <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        填服务商文档里的音色标识即可，名称只影响界面显示。
+                        填服务商音色标识；TTS 桥可用 alloy@fr-FR 锁定语言，完整微软音色名可直接用。
                       </p>
                     </div>
                   )}

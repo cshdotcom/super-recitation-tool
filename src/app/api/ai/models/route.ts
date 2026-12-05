@@ -18,6 +18,7 @@ import { getSessionUser } from '@/lib/auth'
 import { getZAI } from '@/lib/zai'
 import { TTS_VOICES } from '@/lib/types'
 import { synthesize } from '@/lib/tts-engine'
+import EDGE_VOICES_JSON from '@/data/edge-voices.json'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -37,6 +38,9 @@ const OPENAI_STANDARD_VOICES = [
   'shimmer',
   'verse',
 ]
+
+/** Edge 315 个真实音色：LiteLLM 不代理 /audio/voices 时用它兜底，保证下拉完整。 */
+const EDGE_VOICES = (EDGE_VOICES_JSON as Array<{ ShortName: string }>).map((v) => v.ShortName)
 
 const ZAI_CHAT_MODELS = ['glm-4.6（内置默认）', 'glm-4.6v（视觉）']
 const ZAI_ASR_MODELS = ['内置语音识别（自动）']
@@ -155,10 +159,11 @@ function filterByKind(models: string[], kind: string): string[] {
   )
 }
 
-/** 探测自定义端点的音色列表（多端点尝试，失败回退标准清单）。 */
+/** 探测自定义端点的音色列表（多端点尝试，失败回退 Edge / 标准清单）。 */
 async function probeVoices(
   baseURL: string,
   apiKey: string,
+  edgeAvailable = false,
 ): Promise<{ voices: string[]; source: string }> {
   const endpoints = ['/audio/voices', '/audio/speech/voices', '/voices']
   for (const ep of endpoints) {
@@ -171,10 +176,13 @@ async function probeVoices(
       if (Array.isArray(rd.voices)) ids = extractModelIds(rd.voices)
     }
     if (ids.length > 0) {
-      return { voices: ids.slice(0, 200), source: `${ep} 端点` }
+      // Edge 315 个真实音色 + Magpie 139 个，不能截断到 200，否则后 100+ 音色选不到
+      return { voices: ids.slice(0, 500), source: `${ep} 端点` }
     }
   }
-  return { voices: OPENAI_STANDARD_VOICES, source: 'OpenAI 标准音色（端点未提供音色列表）' }
+  return edgeAvailable
+    ? { voices: EDGE_VOICES, source: '内置 Edge 315 音色（端点未提供 /audio/voices）' }
+    : { voices: OPENAI_STANDARD_VOICES, source: 'OpenAI 标准音色（端点未提供音色列表）' }
 }
 
 export async function POST(req: NextRequest) {
@@ -373,8 +381,9 @@ export async function POST(req: NextRequest) {
       )
     }
     const models = filterByKind(all, kind)
+    const edgeAvailable = /edge/i.test(model) || models.some((m) => /edge/i.test(m))
     const voices =
-      kind === 'tts' ? (await probeVoices(baseURL, apiKey)).voices : []
+      kind === 'tts' ? (await probeVoices(baseURL, apiKey, edgeAvailable)).voices : []
 
     return NextResponse.json({
       models,

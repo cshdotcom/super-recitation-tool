@@ -181,9 +181,9 @@ export function ModelProbe({
               {onPickVoice && voices.length > 0 && (
                 <>
                   <p className="mt-1.5 px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                    音色（点击选用）
+                    音色（{voices.length}，点击选用）
                   </p>
-                  {voices.slice(0, 60).map((v) => (
+                  {voices.map((v) => (
                     <button
                       key={v}
                       type="button"
