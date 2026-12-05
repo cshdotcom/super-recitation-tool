@@ -21,12 +21,12 @@ interface PlanEditorViewProps {
 }
 
 // 范围与服务端 PATCH /api/cards/:id 对 plan 的校验完全一致：
-// goal 1–9999 / dailyNew 1–9999 / reviewTimes 1–20。
-// goal / dailyNew 已按用户要求放开上限（最多 9999），可无级自由调节；
+// goal 1–9,999,999（可填「很大很大」）/ dailyNew 1–9,999,999 / reviewTimes 1–20。
+// goal / dailyNew 上限放到 999 万，日常量级完全够用；0 = 不限；
 // reviewTimes 仍保留 1–20。
 const FIELD_MIN = 1
-const GOAL_MAX = 9999
-const DAILY_NEW_MAX = 9999
+const GOAL_MAX = 9_999_999
+const DAILY_NEW_MAX = 9_999_999
 const REVIEW_TIMES_MAX = 20
 
 // 目标词数快捷预设（均在上限内）
@@ -230,7 +230,7 @@ export function PlanEditorView({
         <div className="divide-y divide-border rounded-2xl bg-card shadow-sm">
           <PlanField
             label="新学章节量"
-            hint="每天新学 1–9999 章，步进或直接输入均可"
+            hint={`每天新学 1–${DAILY_NEW_MAX.toLocaleString()} 章，步进或直接输入均可`}
             stepper={
               <NumberStepper
                 value={dailyNew}
@@ -256,7 +256,7 @@ export function PlanEditorView({
           />
           <PlanField
             label="目标词数"
-            hint={unlimited ? '不限词数：每天背多少都算完成，进度只作记录' : '目标 1–9999 词，步进或直接输入均可，也可选「不限」'}
+            hint={unlimited ? '不限词数：每天背多少都算完成，进度只作记录' : `目标 1–${GOAL_MAX.toLocaleString()} 词，可直接输入超大数值，也可选「不限」`}
             stepper={
               <NumberStepper
                 value={unlimited ? 1 : goal}

@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { BarChart3, ChevronLeft, ChevronRight, Loader2, Settings2, X } from 'lucide-react'
+import { BarChart3, ChevronLeft, ChevronRight, Loader2, Search, Settings2, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import type { Mastery, ReviewStats } from '@/lib/types'
@@ -112,6 +112,56 @@ export function ReviewStatsView({ onBack, onOpenPlanManager, onOpenAlgorithmStat
   const [month, setMonth] = React.useState(now.getMonth() + 1)
   const [onlyReviewed, setOnlyReviewed] = React.useState(false)
   const [selectedDay, setSelectedDay] = React.useState<string | null>(null)
+
+  // 某天复习明细（点日历后加载）：支持关键词搜索 + 结果筛选。
+  type DayReviewItem = {
+    id: string
+    cardId: string
+    cardTitle: string
+    action: 'familiar' | 'fuzzy' | 'forget'
+    durationSec: number
+    createdAt: string
+  }
+  const [dayItems, setDayItems] = React.useState<DayReviewItem[]>([])
+  const [dayLoading, setDayLoading] = React.useState(false)
+  const [dayQuery, setDayQuery] = React.useState('')
+  const [dayGrade, setDayGrade] = React.useState<'all' | 'familiar' | 'fuzzy' | 'forget'>('all')
+
+  React.useEffect(() => {
+    if (!selectedDay) {
+      setDayItems([])
+      return
+    }
+    let cancelled = false
+    setDayLoading(true)
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({
+        date: selectedDay,
+        tzOffset: String(new Date().getTimezoneOffset()),
+        grade: dayGrade,
+      })
+      if (dayQuery.trim()) params.set('q', dayQuery.trim())
+      void (async () => {
+        try {
+          const res = await fetch(`/api/review?${params.toString()}`)
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const data = (await res.json()) as { items: DayReviewItem[] }
+          if (!cancelled) setDayItems(data.items ?? [])
+        } catch {
+          if (!cancelled) {
+            setDayItems([])
+            toast.error('当天复习明细加载失败')
+          }
+        } finally {
+          if (!cancelled) setDayLoading(false)
+        }
+      })()
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [selectedDay, dayQuery, dayGrade])
 
   const todayKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
   // 年份下拉完全由真实 ReviewLog 数据驱动：日历里出现过的年份 + 当前年。
@@ -419,6 +469,90 @@ export function ReviewStatsView({ onBack, onOpenPlanManager, onOpenAlgorithmStat
                       <X className="size-4" strokeWidth={2} />
                     </button>
                   </div>
+
+                  {selectedInfo.count > 0 && (
+                    <div className="mt-3 flex items-center gap-2">
+                      <label className="relative flex h-9 min-w-0 flex-1 items-center">
+                        <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+                        <input
+                          value={dayQuery}
+                          onChange={(e) => setDayQuery(e.target.value)}
+                          placeholder="搜索当天复习的内容…"
+                          aria-label="搜索当天复习内容"
+                          className="h-9 w-full rounded-full border border-border bg-background pl-8 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                      </label>
+                      <Select
+                        value={dayGrade}
+                        onValueChange={(v) => setDayGrade(v as typeof dayGrade)}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          aria-label="按复习结果筛选"
+                          className="h-9 w-[92px] shrink-0 rounded-full text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">全部结果</SelectItem>
+                          <SelectItem value="familiar">熟悉</SelectItem>
+                          <SelectItem value="fuzzy">模糊</SelectItem>
+                          <SelectItem value="forget">忘记</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {selectedInfo.count > 0 && (
+                    <div className="mt-2 max-h-64 space-y-1 overflow-y-auto [scrollbar-width:thin]">
+                      {dayLoading && (
+                        <p className="flex items-center gap-1.5 py-3 text-xs text-muted-foreground">
+                          <Loader2 className="size-3.5 animate-spin" /> 加载中…
+                        </p>
+                      )}
+                      {!dayLoading && dayItems.length === 0 && (
+                        <p className="py-3 text-center text-xs text-muted-foreground">
+                          {dayQuery.trim() || dayGrade !== 'all'
+                            ? '没有符合筛选条件的记录'
+                            : '当天没有明细记录'}
+                        </p>
+                      )}
+                      {!dayLoading &&
+                        dayItems.map((it) => (
+                          <div
+                            key={it.id}
+                            className="flex items-center gap-2 rounded-lg bg-background px-2.5 py-2 text-xs"
+                          >
+                            <span
+                              className={cn(
+                                'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium',
+                                it.action === 'familiar'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : it.action === 'fuzzy'
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    : 'bg-red-500/15 text-red-700 dark:text-red-300',
+                              )}
+                            >
+                              {it.action === 'familiar'
+                                ? '熟悉'
+                                : it.action === 'fuzzy'
+                                  ? '模糊'
+                                  : '忘记'}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate" title={it.cardTitle}>
+                              {it.cardTitle}
+                            </span>
+                            <span className="shrink-0 tabular-nums text-muted-foreground">
+                              {new Date(it.createdAt).toLocaleTimeString('zh-CN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                              {it.durationSec > 0 ? ` · ${it.durationSec}s` : ''}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

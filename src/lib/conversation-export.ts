@@ -737,34 +737,65 @@ async function exportAsPdf(html: string): Promise<void> {
 
 async function exportAsImage(html: string, filename: string): Promise<void> {
   const { toPng } = await import('html-to-image')
-  // 隐藏离屏容器：固定 720px 宽浅色主题，复刻气泡样式
-  const holder = document.createElement('div')
-  holder.setAttribute('aria-hidden', 'true')
-  holder.style.cssText =
-    'position:fixed;left:-99999px;top:0;width:720px;background:#ffffff;pointer-events:none;'
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const main = doc.querySelector('main')
   if (!main) throw new Error('渲染导出内容失败')
+
+  // 移动端/WebView 对 left:-99999px 的离屏节点常判定为「无布局」，截图直接空白。
+  // 改为在一层白色遮罩里真实排版渲染，截图完成后再移除，保证有布局、有尺寸。
+  const overlay = document.createElement('div')
+  overlay.setAttribute('aria-hidden', 'true')
+  overlay.style.cssText =
+    'position:fixed;inset:0;z-index:2147483000;overflow:auto;background:#ffffff;' +
+    'display:flex;justify-content:center;align-items:flex-start;padding:16px 0;'
+  const holder = document.createElement('div')
+  holder.style.cssText = 'flex:0 0 720px;width:720px;background:#ffffff;'
   holder.appendChild(main)
-  document.body.appendChild(holder)
+  overlay.appendChild(holder)
+  document.body.appendChild(overlay)
   try {
-    // 等待图片解码
+    await new Promise<void>((r) => requestAnimationFrame(() => r()))
+    await new Promise<void>((r) => requestAnimationFrame(() => r()))
+    // 等待图片解码与字体就绪（最多 4s，失败不阻塞导出）
     const imgs = Array.from(holder.querySelectorAll('img'))
-    await Promise.all(
-      imgs.map((im) =>
-        im.complete
-          ? undefined
-          : new Promise<void>((r) => {
-              im.addEventListener('load', () => r(), { once: true })
-              im.addEventListener('error', () => r(), { once: true })
-            }),
+    await Promise.race([
+      Promise.all(
+        imgs.map((im) =>
+          im.complete
+            ? undefined
+            : new Promise<void>((r) => {
+                im.addEventListener('load', () => r(), { once: true })
+                im.addEventListener('error', () => r(), { once: true })
+              }),
+        ),
       ),
-    )
-    const dataUrl = await toPng(holder, {
-      pixelRatio: 2,
-      backgroundColor: '#ffffff',
-      skipFonts: true,
-    })
+      new Promise<void>((r) => setTimeout(r, 4000)),
+    ])
+    await Promise.race([
+      document.fonts?.ready ?? Promise.resolve(),
+      new Promise<void>((r) => setTimeout(r, 2000)),
+    ])
+
+    const shot = async () =>
+      toPng(holder, {
+        pixelRatio: 2,
+        backgroundColor: '#ffffff',
+        skipFonts: true,
+        cacheBust: true,
+        width: holder.scrollWidth,
+        height: holder.scrollHeight,
+      })
+
+    let dataUrl = await shot()
+    if (await dataUrlIsBlank(dataUrl)) {
+      // 兜底：去掉图片（常因跨域/防盗链导致整块渲染失败）再截一次，至少保住文字
+      holder.querySelectorAll('img').forEach((im) => im.remove())
+      dataUrl = await shot()
+      if (await dataUrlIsBlank(dataUrl)) {
+        throw new Error('图片渲染结果为空，请改用 PDF 或 Markdown 导出')
+      }
+    }
+
     const a = document.createElement('a')
     a.href = dataUrl
     a.download = filename
@@ -772,8 +803,39 @@ async function exportAsImage(html: string, filename: string): Promise<void> {
     a.click()
     a.remove()
   } finally {
-    holder.remove()
+    overlay.remove()
   }
+}
+
+/** 检测 dataURL 图片是否几乎全白（用于发现「空图」并重试）。 */
+function dataUrlIsBlank(dataUrl: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas')
+        c.width = Math.min(img.width, 320)
+        c.height = Math.min(img.height, 640)
+        const ctx = c.getContext('2d')
+        if (!ctx) return resolve(false)
+        ctx.fillStyle = '#fff'
+        ctx.fillRect(0, 0, c.width, c.height)
+        ctx.drawImage(img, 0, 0, c.width, c.height)
+        const data = ctx.getImageData(0, 0, c.width, c.height).data
+        for (let i = 0; i < data.length; i += 4 * 7) {
+          if (data[i] < 246 || data[i + 1] < 246 || data[i + 2] < 246) {
+            resolve(false)
+            return
+          }
+        }
+        resolve(true)
+      } catch {
+        resolve(false)
+      }
+    }
+    img.onerror = () => resolve(false)
+    img.src = dataUrl
+  })
 }
 
 // ---------- mermaid 预渲染（HTML / PDF / 图片 导出增强） ----------

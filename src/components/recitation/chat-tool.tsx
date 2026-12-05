@@ -1403,6 +1403,7 @@ export function ChatTool({
   const [convSearchOpen, setConvSearchOpen] = React.useState(false)
   const [convSearchQ, setConvSearchQ] = React.useState('')
   const [convSearching, setConvSearching] = React.useState(false)
+  const [convSearchDone, setConvSearchDone] = React.useState(false)
   const [convSearchHits, setConvSearchHits] = React.useState<
     { messageId: string; snippet: string; role: string; createdAt: string }[]
   >([])
@@ -1422,6 +1423,8 @@ export function ChatTool({
   const [fullscreen, setFullscreen] = React.useState(false)
   /** 消息多选模式（复制 / 删除 / 导出 / 分享勾选的消息）。 */
   const [selectMode, setSelectMode] = React.useState(false)
+  /** 多选模式内的消息过滤（边选边搜）。 */
+  const [selectQuery, setSelectQuery] = React.useState('')
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
   /** 导出对话框（导出列表 = 全部消息或勾选消息）。 */
   const [exportOpen, setExportOpen] = React.useState(false)
@@ -2438,15 +2441,33 @@ export function ChatTool({
     [messages, selectedIds],
   )
 
-  const allMsgsSelected = messages.length > 0 && selectedMessages.length === messages.length
+  /** 多选模式下按关键词过滤的可见消息（全选只作用于当前可见项）。 */
+  const selectVisibleMessages = React.useMemo(() => {
+    const q = selectQuery.trim().toLowerCase()
+    if (!q) return messages
+    return messages.filter((m) => (stripThinkingForCopy(m.content) || '').toLowerCase().includes(q))
+  }, [messages, selectQuery])
+
+  const allMsgsSelected =
+    selectVisibleMessages.length > 0 &&
+    selectVisibleMessages.every((m) => selectedIds.has(m.id))
 
   const toggleSelectAllMessages = () => {
-    setSelectedIds(allMsgsSelected ? new Set() : new Set(messages.map((m) => m.id)))
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (allMsgsSelected) {
+        for (const m of selectVisibleMessages) next.delete(m.id)
+      } else {
+        for (const m of selectVisibleMessages) next.add(m.id)
+      }
+      return next
+    })
   }
 
   const exitSelectMode = () => {
     setSelectMode(false)
     setSelectedIds(new Set())
+    setSelectQuery('')
   }
 
   /** 清理被删消息中 ask 卡片的已回答状态。 */
@@ -2615,6 +2636,7 @@ export function ChatTool({
         messageHits?: { messageId: string; snippet: string; role: string; createdAt: string }[]
       }
       setConvSearchHits(data.messageHits ?? [])
+      setConvSearchDone(true)
     } catch {
       /* 搜索失败保留空 */
     } finally {
@@ -2856,7 +2878,7 @@ export function ChatTool({
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
               <Input
                 value={convSearchQ}
-                onChange={(e) => setConvSearchQ(e.target.value)}
+                onChange={(e) => { setConvSearchQ(e.target.value); setConvSearchDone(false) }}
                 placeholder="搜索本对话…"
                 aria-label="搜索本对话"
                 className="h-9 rounded-full pl-8 pr-3 text-sm"
@@ -2884,6 +2906,11 @@ export function ChatTool({
               )}
             </Button>
           </form>
+          {convSearchDone && convSearchHits.length === 0 && convSearchQ.trim() && (
+            <p className="rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              没有找到包含「{convSearchQ.trim()}」的消息
+            </p>
+          )}
           {convSearchHits.length > 0 && (
             <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-border bg-muted/30 p-1 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border">
               {convSearchHits.map((h) => (
@@ -2915,8 +2942,18 @@ export function ChatTool({
             {allMsgsSelected ? '取消全选' : '全选'}
           </button>
           <span className="min-w-0 flex-1 basis-16 truncate text-xs text-muted-foreground">
-            已选 {selectedMessages.length} / {messages.length} 条
+            已选 {selectedMessages.length} / {selectVisibleMessages.length} 条
           </span>
+          <label className="relative flex h-8 min-w-0 flex-[1_1_100%] items-center sm:flex-[0_1_180px]">
+            <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+            <input
+              value={selectQuery}
+              onChange={(e) => setSelectQuery(e.target.value)}
+              placeholder="搜索消息后勾选…"
+              aria-label="搜索要导出的消息"
+              className="h-8 w-full rounded-full border border-border bg-background pl-8 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
           <Button
             variant="outline"
             size="sm"
@@ -3191,7 +3228,12 @@ export function ChatTool({
             </div>
           )}
 
-          {messages.map((m, idx) => {
+          {selectMode && selectVisibleMessages.length === 0 && (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              没有匹配「{selectQuery}」的消息
+            </p>
+          )}
+          {(selectMode ? selectVisibleMessages : messages).map((m, idx) => {
             const mid = m.sid ?? m.id
             const think = m.role === 'assistant' ? splitThinking(m.content) : null
             const msgSelected = selectedIds.has(m.id)
@@ -3565,6 +3607,7 @@ export function ChatTool({
           },
         ]}
         contentClassName="z-[80]"
+        hideMessagePicker
       />
     </div>
   )

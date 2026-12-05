@@ -288,6 +288,35 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams
     const tzOffset = Math.min(840, Math.max(-840, Number(sp.get('tzOffset')) || 0))
 
+    // 某天的复习明细（复习日历点开某天时用）：?date=YYYY-MM-DD&q=&grade=
+    const date = sp.get('date')
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const start = new Date(`${date}T00:00:00.000Z`).getTime() + tzOffset * 60_000
+      const [dayLogs, cardsById] = await Promise.all([
+        db.reviewLog.findMany({
+          where: { createdAt: { gte: new Date(start), lt: new Date(start + DAY_MS) } },
+          orderBy: { createdAt: 'desc' },
+        }),
+        db.card.findMany({ select: { id: true, title: true } }),
+      ])
+      const titleMap = new Map(cardsById.map((c) => [c.id, c.title]))
+      const q = (sp.get('q') || '').trim().toLowerCase()
+      const grade = sp.get('grade') || 'all'
+      const items = dayLogs
+        .filter((l) => (SCORE_ACTIONS as readonly string[]).includes(l.action))
+        .map((l) => ({
+          id: l.id,
+          cardId: l.cardId,
+          cardTitle: titleMap.get(l.cardId) || l.cardTitle || '未命名卡片',
+          action: l.action as ReviewAction,
+          durationSec: l.durationSec,
+          createdAt: l.createdAt.toISOString(),
+        }))
+        .filter((l) => (grade === 'all' ? true : l.action === grade))
+        .filter((l) => (q ? l.cardTitle.toLowerCase().includes(q) : true))
+      return NextResponse.json({ date, total: items.length, items })
+    }
+
     // Single-user app: datasets are small, aggregate in memory.
     const [logs, cards] = await Promise.all([
       db.reviewLog.findMany({ orderBy: { createdAt: 'asc' } }),

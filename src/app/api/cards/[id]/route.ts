@@ -73,15 +73,15 @@ export async function PATCH(
         Number.isFinite(body.plan.goal)
       ) {
         const planObj: Record<string, number> = {
-          // goal / dailyNew 上限已按用户要求放开到 9999（原 200 / 50）
-          // 0 = 不限（无限词数）；正数仍限制 1..9999
+          // goal / dailyNew 上限已按用户要求放开到 9,999,999（原 200 / 50 / 9999）
+          // 0 = 不限（无限词数）；正数限制 1..9,999,999
           goal:
             Math.round(body.plan.goal) <= 0
               ? 0
-              : Math.min(9999, Math.max(1, Math.round(body.plan.goal))),
+              : Math.min(9_999_999, Math.max(1, Math.round(body.plan.goal))),
         }
         if (typeof body.plan.dailyNew === 'number' && Number.isFinite(body.plan.dailyNew)) {
-          planObj.dailyNew = Math.min(9999, Math.max(1, Math.round(body.plan.dailyNew)))
+          planObj.dailyNew = Math.min(9_999_999, Math.max(1, Math.round(body.plan.dailyNew)))
         }
         if (typeof body.plan.reviewTimes === 'number' && Number.isFinite(body.plan.reviewTimes)) {
           planObj.reviewTimes = Math.min(20, Math.max(1, Math.round(body.plan.reviewTimes)))

@@ -113,6 +113,7 @@ export function ConversationExportDialog({
   sections,
   title,
   allowImage = true,
+  hideMessagePicker = false,
   contentClassName,
 }: {
   open: boolean
@@ -123,6 +124,8 @@ export function ConversationExportDialog({
   title?: string
   /** 是否提供「图片」格式（多对话合并时长图过大，可关）。 */
   allowImage?: boolean
+  /** 隐藏内置消息勾选（对话页已在气泡上直接勾选，这里只问格式）。 */
+  hideMessagePicker?: boolean
   /** DialogContent 附加 className（如全屏对话层内抬高 z）。 */
   contentClassName?: string
 }) {
@@ -204,9 +207,11 @@ export function ConversationExportDialog({
         <DialogHeader>
           <DialogTitle>导出对话</DialogTitle>
           <DialogDescription>
-            {sections.length > 1
-              ? `将导出 ${sections.length} 个对话中勾选的消息`
-              : '选择格式与要导出的消息'}
+            {hideMessagePicker
+              ? `已选 ${allMessages.length} 条消息，选择导出格式`
+              : sections.length > 1
+                ? `将导出 ${sections.length} 个对话中勾选的消息`
+                : '选择格式与要导出的消息'}
           </DialogDescription>
         </DialogHeader>
 
@@ -296,7 +301,8 @@ export function ConversationExportDialog({
             )}
           </div>
 
-          {/* 消息勾选列表 */}
+          {/* 消息勾选列表（对话页已在气泡上直接勾选，hideMessagePicker 时只问格式） */}
+          {!hideMessagePicker && (
           <div>
             <div className="mb-2 flex items-center justify-between">
               <p className="text-sm font-medium">
@@ -370,6 +376,7 @@ export function ConversationExportDialog({
               ))}
             </div>
           </div>
+          )}
         </div>
 
         <DialogFooter>
