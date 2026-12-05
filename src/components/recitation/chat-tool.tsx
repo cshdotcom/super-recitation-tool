@@ -1447,9 +1447,33 @@ export function ChatTool({
     role: string
     content: string
     segment: string
+    category?: string
     createdAt: string
   }>>([])
   const [favOpen, setFavOpen] = React.useState(false)
+  /** 收藏列表：搜索 / 分类 / 排序 / 批量选择。 */
+  const [favQuery, setFavQuery] = React.useState('')
+  const [favCategory, setFavCategory] = React.useState('全部')
+  const [favSort, setFavSort] = React.useState<'newest' | 'oldest' | 'conversation' | 'role'>('newest')
+  const [favSelectMode, setFavSelectMode] = React.useState(false)
+  const [favSelected, setFavSelected] = React.useState<Set<string>>(new Set())
+  /** 收藏列表分批渲染，避免几百条富文本一次性挂载卡顿。 */
+  const [favLimit, setFavLimit] = React.useState(50)
+  /** 自定义分类（本地保存；收藏本身持久化在服务端）。 */
+  const [customFavCats, setCustomFavCats] = React.useState<string[]>([])
+  const [favNewCatOpen, setFavNewCatOpen] = React.useState(false)
+  const [favNewCat, setFavNewCat] = React.useState('')
+  React.useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('srt-fav-categories')
+      const arr = raw ? (JSON.parse(raw) as unknown) : []
+      if (Array.isArray(arr)) {
+        setCustomFavCats(arr.filter((x): x is string => typeof x === 'string' && !!x.trim()))
+      }
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  }, [])
   const [askAnswered, setAskAnswered] = React.useState<Record<string, string>>({})
   const [copiedId, setCopiedId] = React.useState<string | null>(null)
   const [input, setInput] = React.useState('')
@@ -1472,25 +1496,70 @@ export function ChatTool({
   const [localConvId, setLocalConvId] = React.useState<string | null>(null)
   const convId = localConvId ?? conversationId ?? null
   const favSet = React.useMemo(() => new Set(chatFavs.map((f) => f.messageId)), [chatFavs])
+  const FAV_CATEGORIES = React.useMemo(() => ['默认', '重点', '易错', '待复习', '灵感'], [])
+  const favCategories = React.useMemo(() => {
+    const extra = chatFavs
+      .map((f) => (f.category || '默认').trim())
+      .filter((c) => c && !FAV_CATEGORIES.includes(c))
+    return [
+      '全部',
+      ...FAV_CATEGORIES,
+      ...customFavCats,
+      ...Array.from(new Set(extra)).filter((c) => !customFavCats.includes(c)),
+    ]
+  }, [chatFavs, FAV_CATEGORIES, customFavCats])
+  React.useEffect(() => {
+    setFavLimit(50)
+  }, [favQuery, favCategory, favSort])
+  /** 收藏面板的搜索 / 分类 / 排序结果。 */
+  const visibleFavs = React.useMemo(() => {
+    const q = favQuery.trim().toLowerCase()
+    const rows = chatFavs.filter((f) => {
+      const cat = (f.category || '默认').trim()
+      if (favCategory !== '全部' && cat !== favCategory) return false
+      if (!q) return true
+      return (
+        f.content.toLowerCase().includes(q) ||
+        (f.conversationTitle || '').toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q)
+      )
+    })
+    const arr = [...rows]
+    if (favSort === 'oldest') arr.sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt))
+    else if (favSort === 'conversation')
+      arr.sort((a, b) => (a.conversationTitle || '').localeCompare(b.conversationTitle || '', 'zh-CN'))
+    else if (favSort === 'role') arr.sort((a, b) => (a.role === 'user' ? -1 : 1) - (b.role === 'user' ? -1 : 1))
+    else arr.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+    return arr
+  }, [chatFavs, favQuery, favCategory, favSort])
+  /** 收藏是全局的：跨对话共用一份列表（搜索/分类/排序都在面板里做）。 */
   const loadChatFavs = React.useCallback(async () => {
-    if (!convId) {
-      setChatFavs([])
-      return
-    }
     try {
-      const res = await fetch(`/api/chat-favorites?conversationId=${encodeURIComponent(convId)}`)
+      const res = await fetch('/api/chat-favorites')
       const data = (await res.json()) as { favorites?: typeof chatFavs }
       setChatFavs(Array.isArray(data.favorites) ? data.favorites : [])
     } catch {
       /* 收藏加载失败不影响对话 */
     }
-  }, [convId])
+  }, [])
   React.useEffect(() => {
     void loadChatFavs()
   }, [loadChatFavs])
   const inConvMode = !!convId
   const convIdRef = React.useRef<string | null>(null)
   convIdRef.current = convId
+  /** 跨对话收藏跳转：目标对话消息渲染完成后定位并高亮。 */
+  React.useEffect(() => {
+    const mid = pendingFavJumpRef.current
+    if (!mid || !historyReady) return
+    const el = document.querySelector(`[data-mid="${CSS.escape(mid)}"]`)
+    if (!el) return
+    pendingFavJumpRef.current = null
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setHighlightId(mid)
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = setTimeout(() => setHighlightId(null), 2200)
+  }, [messages, historyReady, convId])
   /** 对话元信息（标题/类型/cardId）。 */
   const [convMeta, setConvMeta] = React.useState<ConversationSummary | null>(null)
   const convMetaRef = React.useRef<ConversationSummary | null>(null)
@@ -1502,12 +1571,16 @@ export function ChatTool({
   const [convSearchQ, setConvSearchQ] = React.useState('')
   const [convSearching, setConvSearching] = React.useState(false)
   const [convSearchDone, setConvSearchDone] = React.useState(false)
+  /** 搜索时排除代码块（只看正文）。 */
+  const [convSearchExcludeCode, setConvSearchExcludeCode] = React.useState(false)
   const [convSearchHits, setConvSearchHits] = React.useState<
     { messageId: string; snippet: string; role: string; createdAt: string }[]
   >([])
   /** 搜索定位高亮的消息 id。 */
   const [highlightId, setHighlightId] = React.useState<string | null>(null)
   const highlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** 跨对话点击收藏后，待定位的消息 id。 */
+  const pendingFavJumpRef = React.useRef<string | null>(null)
   /** 图片放大预览。 */
   const [zoomImage, setZoomImage] = React.useState<string | null>(null)
   /** 重命名 / 清空确认。 */
@@ -1608,6 +1681,8 @@ export function ChatTool({
   const [speakingId, setSpeakingId] = React.useState<string | null>(null)
   /** 正在朗读「选中文字」（选择菜单里的朗读按钮状态）。 */
   const [speakingSelection, setSpeakingSelection] = React.useState(false)
+  /** 收藏面板里正在朗读的收藏 id。 */
+  const [speakingFavId, setSpeakingFavId] = React.useState<string | null>(null)
   /** 自动朗读：默认关闭（避免打扰），尊重服务端记忆。 */
   const [autoSpeak, setAutoSpeak] = React.useState(false)
   const autoSpeakRef = React.useRef(false)
@@ -1620,6 +1695,7 @@ export function ChatTool({
     if (!tts.speaking) {
       setSpeakingId(null)
       setSpeakingSelection(false)
+      setSpeakingFavId(null)
     }
   }, [tts.speaking])
 
@@ -1658,6 +1734,23 @@ export function ChatTool({
       return
     }
     setSpeakingId(m.id)
+    tts.speak(text)
+  }
+
+  /** 朗读一条收藏（与消息朗读共用音色 / 倍速）。 */
+  const speakFavorite = (f: (typeof chatFavs)[number]) => {
+    if (speakingFavId === f.id) {
+      tts.stop()
+      setSpeakingFavId(null)
+      return
+    }
+    tts.stop()
+    const text = speakableText(f.content)
+    if (!text) {
+      toast.error('这条收藏没有可朗读的内容')
+      return
+    }
+    setSpeakingFavId(f.id)
     tts.speak(text)
   }
 
@@ -2399,6 +2492,7 @@ export function ChatTool({
         role: m.role,
         content: m.content,
         segment: '',
+        category: '默认',
       }
       try {
         const res = await fetch('/api/chat-favorites', {
@@ -2416,6 +2510,167 @@ export function ChatTool({
     },
     [chatFavs, convMeta?.title, loadChatFavs],
   )
+
+  // ---------- 收藏面板：批量 / 分类 / 导出 / AI 问 ----------
+
+  const toggleFavSelected = (id: string) =>
+    setFavSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const exitFavSelect = () => {
+    setFavSelectMode(false)
+    setFavSelected(new Set())
+  }
+
+  const allVisibleFavsSelected =
+    visibleFavs.length > 0 && visibleFavs.every((f) => favSelected.has(f.id))
+
+  const toggleSelectAllFavs = () => {
+    setFavSelected((prev) => {
+      const next = new Set(prev)
+      if (allVisibleFavsSelected) for (const f of visibleFavs) next.delete(f.id)
+      else for (const f of visibleFavs) next.add(f.id)
+      return next
+    })
+  }
+
+  /** 批量取消收藏（DELETE ?ids=，按 50 条分片避免 URL 过长）。 */
+  const deleteFavs = React.useCallback(async (ids: string[]) => {
+    if (ids.length === 0) return
+    if (ids.length > 1 && !window.confirm(`确定取消收藏选中的 ${ids.length} 条？`)) return
+    setChatFavs((prev) => prev.filter((f) => !ids.includes(f.id)))
+    setFavSelected((prev) => {
+      const next = new Set(prev)
+      for (const id of ids) next.delete(id)
+      return next
+    })
+    try {
+      for (let i = 0; i < ids.length; i += 50) {
+        const chunk = ids.slice(i, i + 50)
+        const res = await fetch(`/api/chat-favorites?ids=${chunk.map(encodeURIComponent).join(',')}`, {
+          method: 'DELETE',
+        })
+        if (!res.ok) throw new Error('取消收藏失败')
+      }
+      toast.success(`已取消收藏 ${ids.length} 条`)
+      if (ids.length > 1) {
+        setFavSelectMode(false)
+        setFavSelected(new Set())
+      }
+    } catch {
+      void loadChatFavs()
+      toast.error('取消收藏失败')
+    }
+  }, [loadChatFavs])
+
+  /** 单条 / 批量改分类。 */
+  const moveFavsToCategory = React.useCallback(async (ids: string[], category: string) => {
+    if (ids.length === 0) return
+    const cat = category.trim() || '默认'
+    setChatFavs((prev) => prev.map((f) => (ids.includes(f.id) ? { ...f, category: cat } : f)))
+    try {
+      const res = await fetch('/api/chat-favorites', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, category: cat }),
+      })
+      if (!res.ok) throw new Error('修改分类失败')
+      toast.success(`已移到「${cat}」`)
+    } catch {
+      void loadChatFavs()
+      toast.error('修改分类失败')
+    }
+  }, [loadChatFavs])
+
+  /** 新建自定义分类（本地保存；至少选一条时顺带把选中项移过去）。 */
+  const addFavCategory = () => {
+    const name = favNewCat.trim()
+    if (!name) {
+      toast.info('请输入分类名称')
+      return
+    }
+    if (name === '全部' || favCategories.includes(name)) {
+      toast.info('该分类已存在')
+      return
+    }
+    const next = [...customFavCats, name]
+    setCustomFavCats(next)
+    try {
+      window.localStorage.setItem('srt-fav-categories', JSON.stringify(next))
+    } catch {
+      /* 隐私模式忽略 */
+    }
+    setFavNewCat('')
+    setFavNewCatOpen(false)
+    if (favSelected.size > 0) void moveFavsToCategory([...favSelected], name)
+    else {
+      setFavCategory(name)
+      toast.success(`已新建分类「${name}」`)
+    }
+  }
+
+  /** 导出收藏（复用现有导出对话框：Markdown / HTML / TXT / PNG / JSON 全格式）。 */
+  const openFavExport = (rows: typeof chatFavs) => {
+    const picked = rows.length > 0 ? rows : visibleFavs
+    if (picked.length === 0) {
+      toast.info('没有可导出的收藏')
+      return
+    }
+    setExportList(
+      picked.map((f) => ({
+        id: f.id,
+        role: f.role === 'user' ? ('user' as const) : ('assistant' as const),
+        content: `【收藏 · ${f.category || '默认'}】${f.conversationTitle ? `（${f.conversationTitle}）` : ''}\n\n${f.content}`,
+      })),
+    )
+    setFavOpen(false)
+    exitFavSelect()
+    window.setTimeout(() => setExportOpen(true), 0)
+  }
+
+  /** 就收藏内容问 AI：新建对话并把收藏正文作为种子，切过去后自动补回复。 */
+  const askFavorite = React.useCallback(async (f: (typeof chatFavs)[number]) => {
+    const body = f.content.trim().slice(0, 12000)
+    if (!body) {
+      toast.info('这条收藏没有正文')
+      return
+    }
+    const seed = `（以下是我收藏的对话内容，分类：${f.category || '默认'}${f.conversationTitle ? `，原对话：${f.conversationTitle}` : ''}。请基于它继续讲解并回答我的问题）\n\n${body}`
+    try {
+      const convRes = await fetch('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'chat', cardId: cardId ?? '', title: `收藏提问 · ${(f.conversationTitle || '对话').slice(0, 10)}` }),
+      })
+      if (!convRes.ok) throw new Error('新建对话失败')
+      const convData = (await convRes.json()) as { conversation?: ConversationSummary }
+      const conv = convData.conversation
+      if (!conv?.id) throw new Error('新建对话失败')
+      const msgRes = await fetch(`/api/conversations/${encodeURIComponent(conv.id)}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: seed }] }),
+      })
+      if (!msgRes.ok) throw new Error('写入收藏内容失败')
+      setFavOpen(false)
+      exitFavSelect()
+      setMessages([])
+      setAskAnswered({})
+      setConvSearchOpen(false)
+      setConvSearchQ('')
+      setConvSearchHits([])
+      setLocalConvId(conv.id)
+      setConvMeta(conv)
+      convMetaRef.current = conv
+      toast.success('已就这条收藏新建对话')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '提问失败')
+    }
+  }, [cardId])
 
   /** Delete an assistant reply together with the adjacent (preceding) user message. */
   const deleteReply = (idx: number) => {
@@ -2825,7 +3080,7 @@ export function ChatTool({
     setConvSearching(true)
     try {
       const res = await fetch(
-        `/api/conversations?q=${encodeURIComponent(q)}&conversationId=${encodeURIComponent(cid)}`,
+        `/api/conversations?q=${encodeURIComponent(q)}&conversationId=${encodeURIComponent(cid)}${convSearchExcludeCode ? '&excludeCode=1' : ''}`,
       )
       if (!res.ok) return
       const data = (await res.json()) as {
@@ -2962,7 +3217,10 @@ export function ChatTool({
         {inConvMode && (
           <button
             type="button"
-            onClick={() => setFavOpen(true)}
+            onClick={() => {
+              setFavOpen(true)
+              void loadChatFavs()
+            }}
             aria-label="对话收藏"
             title="对话收藏"
             className={cn(
@@ -3124,6 +3382,18 @@ export function ChatTool({
               )}
             </Button>
           </form>
+          <label className="flex w-fit cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={convSearchExcludeCode}
+              onChange={(e) => {
+                setConvSearchExcludeCode(e.target.checked)
+                setConvSearchDone(false)
+              }}
+              className="size-3.5 accent-emerald-600"
+            />
+            排除代码块
+          </label>
           {convSearchDone && convSearchHits.length === 0 && convSearchQ.trim() && (
             <p className="rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               没有找到包含「{convSearchQ.trim()}」的消息
@@ -3296,7 +3566,7 @@ export function ChatTool({
                   <SelectTrigger className="h-9 w-full">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="z-[100]">
                     <SelectItem value="zai">AI云端</SelectItem>
                     <SelectItem value="custom">自定义API</SelectItem>
                     <SelectItem value="browser">浏览器</SelectItem>
@@ -3313,7 +3583,7 @@ export function ChatTool({
                     <SelectTrigger className="h-9 w-full">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="z-[100]">
                       {TTS_VOICES.map((v) => (
                         <SelectItem key={v.value} value={v.value}>
                           {v.label}
@@ -3345,7 +3615,7 @@ export function ChatTool({
                       <SelectTrigger className="h-9 w-full">
                         <SelectValue placeholder="选择系统语音" />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="z-[100]">
                         {browserVoices.map((v) => (
                           <SelectItem key={v.voiceURI} value={v.voiceURI}>
                             {v.name} ({v.lang})
@@ -3764,60 +4034,359 @@ export function ChatTool({
       />
 
       {/* 对话收藏 */}
-      <Dialog open={favOpen} onOpenChange={setFavOpen}>
-        <DialogContent className="z-[80] max-h-[80vh] w-[92vw] max-w-lg overflow-hidden rounded-2xl p-0">
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <div>
-              <p className="text-sm font-semibold">对话收藏</p>
-              <p className="text-[11px] text-muted-foreground">共 {chatFavs.length} 条 · 点击可跳回原对话</p>
+      <Dialog
+        open={favOpen}
+        onOpenChange={(o) => {
+          setFavOpen(o)
+          if (!o) exitFavSelect()
+        }}
+      >
+        <DialogContent className="z-[80] flex max-h-[88vh] w-[94vw] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl p-0">
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">
+                对话收藏
+                <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">{chatFavs.length} 条</span>
+              </p>
+              <p className="truncate text-[11px] text-muted-foreground">
+                全局收藏 · 可搜索 / 分类 / 排序 / 批量导出 / 就收藏问 AI
+              </p>
             </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => (favSelectMode ? exitFavSelect() : setFavSelectMode(true))}
+                className={cn(
+                  'flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] transition-colors',
+                  favSelectMode
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
+                    : 'border-border bg-background text-muted-foreground hover:bg-accent',
+                )}
+                aria-pressed={favSelectMode}
+              >
+                <ListChecks className="size-3.5" />
+                {favSelectMode ? '完成' : '批量'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFavOpen(false)}
+                className="rounded-full p-1.5 text-muted-foreground hover:bg-accent"
+                aria-label="关闭"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* 搜索 / 语音 / 排序 */}
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+            <label className="relative flex h-9 min-w-0 flex-1 basis-40 items-center">
+              <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+              <input
+                value={favQuery}
+                onChange={(e) => setFavQuery(e.target.value)}
+                placeholder="搜索收藏内容、对话名、分类…"
+                aria-label="搜索收藏"
+                className="h-9 w-full rounded-full border border-border bg-background pl-8 pr-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </label>
+            <VoiceInput
+              size="sm"
+              context="search"
+              className={TOUCH_MIC}
+              onText={(t) => setFavQuery((prev) => (prev ? `${prev} ${t}` : t))}
+            />
+            <select
+              value={favSort}
+              onChange={(e) => setFavSort(e.target.value as typeof favSort)}
+              aria-label="收藏排序"
+              className="h-9 rounded-full border border-border bg-background px-2 text-xs outline-none"
+            >
+              <option value="newest">最新收藏</option>
+              <option value="oldest">最早收藏</option>
+              <option value="conversation">按对话</option>
+              <option value="role">按角色</option>
+            </select>
             <button
               type="button"
-              onClick={() => setFavOpen(false)}
-              className="rounded-full p-1.5 text-muted-foreground hover:bg-accent"
-              aria-label="关闭"
+              onClick={() => openFavExport(visibleFavs)}
+              aria-label="导出当前筛选的收藏"
+              title="导出当前筛选"
+              disabled={visibleFavs.length === 0}
+              className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
             >
-              <X className="size-4" />
+              <Download className="size-3.5" />
             </button>
           </div>
-          <div className="max-h-[calc(80vh-56px)] overflow-y-auto p-2">
-            {chatFavs.length === 0 ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">还没有收藏，点消息旁的星标即可收藏</p>
+
+          {/* 分类 */}
+          <div className="flex shrink-0 gap-1.5 overflow-x-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {favCategories.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setFavCategory(c)}
+                className={cn(
+                  'h-7 shrink-0 rounded-full border px-2.5 text-[11px] transition-colors',
+                  favCategory === c
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-border bg-background text-muted-foreground hover:bg-accent',
+                )}
+              >
+                {c}
+                {c !== '全部' && (
+                  <span className="ml-1 opacity-70">
+                    {chatFavs.filter((f) => (f.category || '默认') === c).length}
+                  </span>
+                )}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setFavNewCatOpen((v) => !v)}
+              className="h-7 shrink-0 rounded-full border border-dashed border-border px-2.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={favSelected.size > 0 ? '新建分类并移入已选收藏' : '新建分类'}
+            >
+              + 新建
+            </button>
+          </div>
+
+          {favNewCatOpen && (
+            <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 pb-2">
+              <input
+                autoFocus
+                value={favNewCat}
+                onChange={(e) => setFavNewCat(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    addFavCategory()
+                  }
+                  if (e.key === 'Escape') setFavNewCatOpen(false)
+                }}
+                maxLength={24}
+                placeholder="新分类名称（最多 24 字）"
+                aria-label="新分类名称"
+                className="h-8 min-w-0 flex-1 rounded-full border border-border bg-background px-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <button
+                type="button"
+                onClick={addFavCategory}
+                className="h-8 shrink-0 rounded-full bg-emerald-600 px-3 text-[11px] text-white hover:bg-emerald-700"
+              >
+                创建
+              </button>
+              <button
+                type="button"
+                onClick={() => setFavNewCatOpen(false)}
+                className="h-8 shrink-0 rounded-full border border-border px-2.5 text-[11px] text-muted-foreground"
+              >
+                取消
+              </button>
+            </div>
+          )}
+
+          {/* 批量操作条 */}
+          {favSelectMode && (
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-y border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
+              <button
+                type="button"
+                onClick={toggleSelectAllFavs}
+                className="h-8 rounded-full border border-border bg-background px-2.5 text-[11px] hover:bg-accent"
+              >
+                {allVisibleFavsSelected ? '取消全选' : '全选'}
+              </button>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                已选 {favSelected.size} / {visibleFavs.length} 条
+              </span>
+              <select
+                defaultValue=""
+                aria-label="批量移动到分类"
+                disabled={favSelected.size === 0}
+                onChange={(e) => {
+                  const c = e.target.value
+                  if (c) void moveFavsToCategory([...favSelected], c)
+                  e.currentTarget.value = ''
+                }}
+                className="h-8 rounded-full border border-border bg-background px-2 text-[11px] disabled:opacity-50"
+              >
+                <option value="">移到分类…</option>
+                {favCategories
+                  .filter((c) => c !== '全部')
+                  .map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                disabled={favSelected.size === 0}
+                onClick={() => openFavExport(chatFavs.filter((f) => favSelected.has(f.id)))}
+                className="flex h-8 items-center gap-1 rounded-full border border-border bg-background px-2.5 text-[11px] hover:bg-accent disabled:opacity-50"
+              >
+                <Download className="size-3.5" />
+                导出
+              </button>
+              <button
+                type="button"
+                disabled={favSelected.size === 0}
+                onClick={() => void deleteFavs([...favSelected])}
+                className="flex h-8 items-center gap-1 rounded-full border border-red-500/30 px-2.5 text-[11px] text-red-600 hover:bg-red-500/10 disabled:opacity-50"
+              >
+                <Trash2 className="size-3.5" />
+                取消收藏
+              </button>
+            </div>
+          )}
+
+          {/* 列表 */}
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            {visibleFavs.length === 0 ? (
+              <p className="py-12 text-center text-sm text-muted-foreground">
+                {chatFavs.length === 0
+                  ? '还没有收藏，点消息旁的星标即可收藏'
+                  : '没有匹配的收藏，换个关键词或分类试试'}
+              </p>
             ) : (
-              chatFavs.map((f) => (
-                <div key={f.id} className="mb-1 flex items-start gap-2 rounded-xl p-2 hover:bg-accent/60">
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 text-left"
-                    onClick={() => {
-                      setFavOpen(false)
-                      setHighlightId(f.messageId)
-                      setTimeout(() => setHighlightId(null), 2200)
-                      document.querySelector(`[data-mid="${CSS.escape(f.messageId)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                    }}
+              visibleFavs.slice(0, favLimit).map((f) => {
+                const cat = f.category || '默认'
+                const checked = favSelected.has(f.id)
+                return (
+                  <div
+                    key={f.id}
+                    className={cn(
+                      'mb-1.5 flex items-start gap-2 rounded-xl border p-2 transition-colors',
+                      checked ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-transparent hover:bg-accent/60',
+                    )}
                   >
-                    <p className="mb-0.5 text-[11px] text-muted-foreground">
-                      {f.role === 'user' ? '我' : 'AI'} · {f.conversationTitle || '对话'}
-                    </p>
-                    <p className="line-clamp-3 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground">
-                      {f.content}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="取消收藏"
-                    title="取消收藏"
-                    className="mt-1 rounded-full p-1.5 text-muted-foreground hover:bg-red-500/10 hover:text-red-600"
-                    onClick={async () => {
-                      setChatFavs((prev) => prev.filter((x) => x.id !== f.id))
-                      await fetch(`/api/chat-favorites?id=${encodeURIComponent(f.id)}`, { method: 'DELETE' }).catch(() => {})
-                    }}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
-              ))
+                    {favSelectMode && (
+                      <button
+                        type="button"
+                        onClick={() => toggleFavSelected(f.id)}
+                        aria-label={checked ? '取消选择' : '选择收藏'}
+                        aria-pressed={checked}
+                        className={cn(
+                          'mt-1 flex size-5 shrink-0 items-center justify-center rounded-md border',
+                          checked
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-border bg-background text-transparent',
+                        )}
+                      >
+                        <Check className="size-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      onClick={() => {
+                        if (favSelectMode) {
+                          toggleFavSelected(f.id)
+                          return
+                        }
+                        setFavOpen(false)
+                        exitFavSelect()
+                        if (f.conversationId && f.conversationId !== convId) {
+                          pendingFavJumpRef.current = f.messageId
+                          window.dispatchEvent(
+                            new CustomEvent('app:openConversation', {
+                              detail: { id: f.conversationId },
+                            }),
+                          )
+                          return
+                        }
+                        setHighlightId(f.messageId)
+                        window.setTimeout(() => setHighlightId(null), 2200)
+                        document
+                          .querySelector(`[data-mid="${CSS.escape(f.messageId)}"]`)
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                      }}
+                    >
+                      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 py-0.5 font-medium',
+                            f.role === 'user' ? 'bg-emerald-500/10 text-emerald-700' : 'bg-sky-500/10 text-sky-700',
+                          )}
+                        >
+                          {f.role === 'user' ? '我' : 'AI'}
+                        </span>
+                        <span className="max-w-[9rem] truncate">{f.conversationTitle || '对话'}</span>
+                        <span className="rounded-full bg-amber-500/10 px-1.5 py-0.5 text-amber-700">{cat}</span>
+                        <span>{new Date(f.createdAt).toLocaleDateString('zh-CN')}</span>
+                      </div>
+                      <RichContent
+                        content={f.content}
+                        maxHeight={168}
+                        className="max-w-full text-[12px] leading-relaxed [&_p]:my-0.5"
+                      />
+                    </button>
+                    {!favSelectMode && (
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <select
+                          value={cat}
+                          onChange={(e) => void moveFavsToCategory([f.id], e.target.value)}
+                          aria-label={`修改「${f.conversationTitle || '收藏'}」分类`}
+                          className="h-7 max-w-[5.5rem] rounded-full border border-border bg-background px-1 text-[10px] outline-none"
+                        >
+                          {favCategories
+                            .filter((c) => c !== '全部' || c === cat)
+                            .map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => speakFavorite(f)}
+                          aria-label={speakingFavId === f.id ? '停止朗读这条收藏' : '朗读这条收藏'}
+                          title={speakingFavId === f.id ? '停止朗读' : '朗读'}
+                          className="rounded-full p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          {speakingFavId === f.id ? (
+                            <VolumeX className="size-3.5" />
+                          ) : (
+                            <Volume2 className="size-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void askFavorite(f)}
+                          aria-label="就这条收藏问 AI"
+                          title="就这条收藏问 AI"
+                          className="flex h-7 items-center gap-0.5 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <MessageCircleQuestion className="size-3.5" />
+                          AI问
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="取消收藏"
+                          title="取消收藏"
+                          className="rounded-full p-1.5 text-muted-foreground hover:bg-red-500/10 hover:text-red-600"
+                          onClick={() => void deleteFavs([f.id])}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })
             )}
+            {visibleFavs.length > favLimit && (
+              <button
+                type="button"
+                onClick={() => setFavLimit((n) => n + 50)}
+                className="mt-1 h-9 w-full rounded-xl border border-dashed border-border text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                加载更多（还剩 {visibleFavs.length - favLimit} 条）
+              </button>
+            )}
+          </div>
+          <div className="shrink-0 border-t border-border px-3 py-2 text-center text-[10px] text-muted-foreground">
+            {favSelectMode ? '勾选后可批量导出 / 改分类 / 取消收藏' : '点击收藏跳回原消息 · 分类下拉可随时整理'}
           </div>
         </DialogContent>
       </Dialog>

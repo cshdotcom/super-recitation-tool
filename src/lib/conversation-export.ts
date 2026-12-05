@@ -147,7 +147,10 @@ function isTableSeparator(line: string): boolean {
 
 /** MD 表格 → <table> HTML（单元格内容原样，用于 mdMode='html' 的 MD 导出）。 */
 function mdTableToHtml(lines: string[]): string {
-  const rows = lines.map(splitTableRow).filter((r) => r.some((c) => c.length > 0))
+  const bodyLines = lines.slice(1).filter((l) => !isTableSeparator(l))
+  const rows = [lines[0], ...bodyLines]
+    .map(splitTableRow)
+    .filter((r) => r.some((c) => c.length > 0))
   if (rows.length === 0) return lines.join('\n')
   const [head, ...body] = rows
   const th = head.map((c) => `<th>${c}</th>`).join('')
@@ -427,6 +430,37 @@ function markHtml(body: string): string {
   return `<mark${style ? ` style="${style}"` : ''}>${text}</mark>`
 }
 
+/** 轻量 LaTeX → HTML（导出图/PDF 不依赖 KaTeX 样式；覆盖常见上下标、分数、根号与希腊字母）。 */
+function mathInlineHtml(tex: string): string {
+  let t = escapeHtml(tex.trim())
+  // 分数
+  t = t.replace(
+    /\\frac\{([^{}]+)\}\{([^{}]+)\}/g,
+    '<span class="math-frac"><span class="math-num">$1</span><span class="math-den">$2</span></span>',
+  )
+  // 根号
+  t = t.replace(/\\sqrt\{([^{}]+)\}/g, '√<span class="math-sqrt">$1</span>')
+  // 常用命令与希腊字母
+  const map: Record<string, string> = {
+    '\\\\times': '×', '\\\\cdot': '·', '\\\\div': '÷', '\\\\pm': '±', '\\\\mp': '∓',
+    '\\\\le': '≤', '\\\\leq': '≤', '\\\\ge': '≥', '\\\\geq': '≥', '\\\\neq': '≠', '\\\\ne': '≠',
+    '\\\\approx': '≈', '\\\\infty': '∞', '\\\\to': '→', '\\\\rightarrow': '→', '\\\\leftarrow': '←',
+    '\\\\alpha': 'α', '\\\\beta': 'β', '\\\\gamma': 'γ', '\\\\delta': 'δ', '\\\\theta': 'θ',
+    '\\\\lambda': 'λ', '\\\\mu': 'μ', '\\\\pi': 'π', '\\\\sigma': 'σ', '\\\\phi': 'φ', '\\\\omega': 'ω',
+    '\\\\Delta': 'Δ', '\\\\Omega': 'Ω', '\\\\sum': '∑', '\\\\int': '∫',
+    '\\\\sin': 'sin', '\\\\cos': 'cos', '\\\\tan': 'tan', '\\\\log': 'log', '\\\\ln': 'ln',
+  }
+  for (const [k, v] of Object.entries(map)) t = t.split(k).join(v)
+  t = t.replace(/\\\\left|\\\\right/g, '')
+  // 上下标（先处理带花括号，再处理单字符）
+  t = t
+    .replace(/\^\{([^{}]+)\}/g, '<sup>$1</sup>')
+    .replace(/_\{([^{}]+)\}/g, '<sub>$1</sub>')
+    .replace(/\^([A-Za-z0-9+\-])/g, '<sup>$1</sup>')
+    .replace(/_([A-Za-z0-9+\-])/g, '<sub>$1</sub>')
+  return `<span class="math-inline">${t}</span>`
+}
+
 function inlineMd(s: string): string {
   let t = escapeHtml(s)
   // 行内代码先保护
@@ -435,6 +469,12 @@ function inlineMd(s: string): string {
     codes.push(c)
     return `\u0000${codes.length - 1}\u0000`
   })
+  // 行内公式 $...$：仅在内容含数学符号时转换，避免把货币金额误当公式。
+  t = t.replace(/\$([^$\n]{1,200})\$/g, (m, body: string) =>
+    /[\\^_=]|\\(frac|sqrt|sum|int|alpha|beta|gamma|theta|lambda|pi|sigma|omega)/.test(body)
+      ? mathInlineHtml(body)
+      : m,
+  )
   // 图片 ![alt](src)
   t = t.replace(
     /!\[([^\]]*)\]\(([^)\s]+)\)/g,
@@ -598,7 +638,8 @@ function mdToHtml(md: string): string {
 
 /** MD 表格（已 inline 转义的行）→ <table>。 */
 function mdTableToHtml2(lines: string[]): string {
-  const rows = lines.map(splitTableRow)
+  const bodyLines = lines.slice(1).filter((l) => !isTableSeparator(l))
+  const rows = [lines[0], ...bodyLines].map(splitTableRow)
   const [head, ...body] = rows
   const th = head.map((c) => `<th>${inlineMd(c)}</th>`).join('')
   const trs = body.map((r) => `<tr>${r.map((c) => `<td>${inlineMd(c)}</td>`).join('')}</tr>`).join('')
@@ -698,6 +739,24 @@ export function messagesToHtmlDoc(
   a { color:#059669; }
   p { margin:6px 0;white-space:pre-wrap;word-break:break-word; }
   h1,h2,h3,h4,h5,h6 { line-height:1.5; }
+  /* 代码/表格/公式不能继承用户气泡的白色文字，否则浅色代码块上会“看不见”。 */
+  .msg pre { color:#1f2937;background:#f6f8fa;border:1px solid #e5e7eb;border-radius:10px;
+    padding:12px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font-size:12.5px;line-height:1.65; }
+  .msg code { color:#1f2937;background:#eef2f7;border-radius:4px;padding:1px 4px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:12.5px; }
+  .msg pre code { background:transparent;padding:0;font-size:inherit;white-space:inherit; }
+  .msg table { color:#1f2937;background:#fff;table-layout:auto;max-width:100%; }
+  .msg th,.msg td { word-break:break-word;overflow-wrap:anywhere; }
+  .msg .math-block { color:#1f2937; }
+  .msg .math-inline { font-family:'Times New Roman',STIX Two Math,serif;font-style:italic; }
+  .msg .math-frac { display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;
+    line-height:1.15;margin:0 2px; }
+  .msg .math-num { border-bottom:1px solid currentColor;padding:0 3px; }
+  .msg .math-den { padding:0 3px; }
+  .msg .math-sqrt { border-top:1px solid currentColor;padding:0 2px; }
+  .msg .math-inline sup,.msg .math-inline sub { font-size:70%;font-style:normal; }
+  .msg blockquote { color:#475569;border-left:3px solid #cbd5e1;margin:6px 0;padding-left:10px; }
+  .msg img,.msg svg { max-width:100%;height:auto; }
   ${printCss}
 </style>
 </head>

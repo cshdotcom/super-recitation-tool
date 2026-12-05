@@ -418,8 +418,10 @@ model ChatFavorite {
   role             String   @default("assistant")
   content          String
   segment          String   @default("")
+  category         String   @default("默认")
   createdAt        DateTime @default(now())
 
   @@index([conversationId])
   @@index([messageId])
+  @@index([category])
 }

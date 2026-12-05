@@ -12,7 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAccount } from '@/lib/auth'
-import { stripRichMarks } from '@/lib/export-utils'
+import { stripRichMarks } from '@/lib/strip-rich-marks'
 
 /** 分享所选消息时生成的快照对话类型（不出现在对话列表/搜索中；
  *  shares/route.ts 创建快照时使用同一字面量 'shared'）。 */
@@ -67,6 +67,11 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams
     const q = (sp.get('q') ?? '').trim()
     const conversationId = sp.get('conversationId') ?? ''
+    const excludeCode = sp.get('excludeCode') === '1'
+    const stripCode = (text: string) =>
+      excludeCode
+        ? text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ')
+        : text
     if (!q) {
       return NextResponse.json({ conversations: await listConversations() })
     }
@@ -88,7 +93,7 @@ export async function GET(req: NextRequest) {
         select: { id: true, conversationId: true, role: true, content: true, createdAt: true },
       })
       const hits = rows
-        .map((m) => ({ m, plain: stripRichMarks(m.content) }))
+        .map((m) => ({ m, plain: stripCode(stripRichMarks(m.content)) }))
         .filter(({ plain }) => plain.toLowerCase().includes(kw))
       return hits.map(({ m, plain }) => {
         const idx = plain.toLowerCase().indexOf(kw)

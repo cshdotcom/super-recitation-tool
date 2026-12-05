@@ -225,6 +225,7 @@ export function SearchOverlay({
   const [query, setQuery] = React.useState('')
   // home 模式状态
   const [scope, setScope] = React.useState<Scope>('all')
+  const [excludeConvCode, setExcludeConvCode] = React.useState(false)
   const [results, setResults] = React.useState<ResultItem[] | null>(null)
   const [searching, setSearching] = React.useState(false)
   const [recent, setRecent] = useServerState<string[]>(RECENT_KEY, [])
@@ -315,7 +316,9 @@ export function SearchOverlay({
       // AI 对话：服务端全局搜索（标题 + 全部消息）
       if (sc === 'all' || sc === 'conversations') {
         try {
-          const res = await fetch(`/api/conversations?q=${encodeURIComponent(q)}`)
+          const res = await fetch(
+            `/api/conversations?q=${encodeURIComponent(q)}${excludeConvCode ? '&excludeCode=1' : ''}`,
+          )
           if (!res.ok) throw new Error('搜索对话失败')
           const data = (await res.json()) as {
             conversations?: ConvRow[]
@@ -359,7 +362,7 @@ export function SearchOverlay({
       // 记录最近搜索（去重置顶，≤8 条）
       setRecent((prev) => [q, ...prev.filter((x) => x !== q)].slice(0, RECENT_MAX))
     },
-    [],
+    [excludeConvCode],
   )
 
   // home：防抖 300ms 触发检索（换范围 Tab / 重新打开也会重搜）
@@ -374,7 +377,7 @@ export function SearchOverlay({
     setSearching(true)
     const timer = setTimeout(() => void runSearch(q, scope), 300)
     return () => clearTimeout(timer)
-  }, [query, scope, open, mode, runSearch])
+  }, [query, scope, open, mode, runSearch, excludeConvCode])
 
   // ---------- home：点击结果 → 派发事件 ----------
   const pickResult = (r: ResultItem) => {
@@ -550,6 +553,18 @@ export function SearchOverlay({
             </button>
           ))}
         </div>
+
+        {(scope === 'all' || scope === 'conversations') && (
+          <label className="mt-2 flex w-fit cursor-pointer items-center gap-1.5 px-4 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={excludeConvCode}
+              onChange={(e) => setExcludeConvCode(e.target.checked)}
+              className="size-3.5 accent-emerald-600"
+            />
+            排除代码块
+          </label>
+        )}
 
         {/* 结果 / 最近搜索 / 空态 */}
         <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-[max(1rem,env(safe-area-inset-bottom))] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:min-h-6 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border [&::-webkit-scrollbar-track]:bg-transparent">

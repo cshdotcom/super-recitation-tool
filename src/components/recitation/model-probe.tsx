@@ -139,7 +139,19 @@ export function ModelProbe({
             </Button>
           </PopoverTrigger>
           {(models.length > 0 || voices.length > 0) && (
-            <PopoverContent align="start" className="max-h-72 w-64 overflow-y-auto rounded-2xl p-2">
+            <PopoverContent
+              align="start"
+              collisionPadding={8}
+              className="max-h-[min(18rem,60vh)] w-64 touch-pan-y overflow-y-auto overscroll-contain rounded-2xl p-2 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              onTouchMove={(e) => e.stopPropagation()}
+              onWheel={(e) => {
+                // Radix Dialog 的滚动锁会在 document 上 preventDefault，
+                // portal 出来的 Popover 需要自己把滚轮位移补回去。
+                if (e.defaultPrevented) e.currentTarget.scrollTop += e.deltaY
+                e.stopPropagation()
+              }}
+            >
               {source && (
                 <p className="px-2 pb-1.5 text-[10px] leading-tight text-muted-foreground">
                   {source}

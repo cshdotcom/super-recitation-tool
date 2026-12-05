@@ -17,7 +17,7 @@
 //   includeMarks=false 时，剥掉 加粗 / 高亮 / 挖空 / 样式指令 等富文本标记只留纯文字
 //   两选项互相独立，组合后先剥标记、再去媒体占位。
 
-import { stripRecitationMarks } from './inline-style'
+import { stripRichMarks } from './strip-rich-marks'
 
 /** 记忆素材问答块（与 MaterialBlock 兼容） */
 export interface ExportBlock {
@@ -76,33 +76,8 @@ export interface CardPngOptions {
 // 富文本 / 富媒体 剥层纯函数（共享：export-utils + conversation-export 复用）
 // ---------------------------------------------------------------------------
 
-/**
- * 剥掉富文本标记，只留纯文字。
- *   • 剥：**bold** / *italic* / ~~strike~~ / ==highlight==
- *   • 剥：%%u|x%% / %%#hex|x%% / %%fs:N|x%% / %%color:x;fs:N|x%% 等样式指令
- *   • 剥：{{cloze}} 挖空定界符（保留内部文字）
- *   • 剥：`code` 行内代码定界符（保留 code 文本）
- *   • 保留：$tex$ / $$tex$$ 数学公式（task 未列入剥离范围）
- *   • 保留：![alt](src) 图片 / [[audio|video:..]] 引用（媒体由 includeMedia 单独控制）
- *   • 保留：标题 # / 列表 - / 引用 > / 围栏 ``` 等块级 markdown（结构由各格式自行渲染）
- *
- * 实现：复用 inline-style 的 stripRecitationMarks 剥 %% / == / {{}}（嵌套安全），
- * 再迭代剥 ** / * / ~~ / ` 等剩余 markdown 强调定界符（最多 5 趟收敛嵌套）。
- */
-export function stripRichMarks(text: string): string {
-  let s = stripRecitationMarks(String(text ?? ''))
-  for (let iter = 0; iter < 5; iter++) {
-    const before = s
-    s = s
-      .replace(/\*\*\*([^*\n]+)\*\*\*/g, '$1')
-      .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-      .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
-      .replace(/~~([^~\n]+)~~/g, '$1')
-      .replace(/`([^`\n]+)`/g, '$1')
-    if (s === before) break
-  }
-  return s
-}
+// stripRichMarks 的实现位于 ./strip-rich-marks（纯函数，服务端 Route Handler 也可直接引用）。
+export { stripRichMarks }
 
 /**
  * 把富媒体引用替换为全角文字占位（不下载不内嵌）：
