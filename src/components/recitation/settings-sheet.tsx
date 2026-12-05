@@ -1726,6 +1726,40 @@ export function SettingsSheet({
 
                 {voiceDraft.asrProvider === 'custom' && (
                   <div className="mt-4 space-y-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">快速填入：</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVoiceDraft((d) => ({
+                            ...d,
+                            asrBaseURL: 'https://api.siliconflow.cn/v1/audio/transcriptions',
+                            asrModel: 'FunAudioLLM/SenseVoiceSmall',
+                          }))
+                        }
+                        className="rounded-full border border-border px-2.5 py-1 text-xs transition-colors hover:bg-accent"
+                      >
+                        硅基流动
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVoiceDraft((d) => ({
+                            ...d,
+                            asrBaseURL: 'https://api.openai.com/v1/audio/transcriptions',
+                            asrModel: 'whisper-1',
+                          }))
+                        }
+                        className="rounded-full border border-border px-2.5 py-1 text-xs transition-colors hover:bg-accent"
+                      >
+                        OpenAI
+                      </button>
+                    </div>
+                    <p className="rounded-xl bg-muted/60 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                      支持任意 OpenAI 兼容的 /audio/transcriptions 端点。硅基流动的模型名必须为
+                      <span className="font-medium text-foreground"> FunAudioLLM/SenseVoiceSmall</span>；
+                      留空会自动使用官方默认模型，误填 whisper-1 也会自动纠正。
+                    </p>
                     <div className="space-y-1.5">
                       <Label htmlFor="asr-baseurl" className="flex items-center gap-1 text-xs text-muted-foreground">
                         <Globe className="size-3" /> API Base URL
@@ -1759,7 +1793,7 @@ export function SettingsSheet({
                         id="asr-model"
                         value={voiceDraft.asrModel}
                         onChange={(e) => setVoiceDraft((d) => ({ ...d, asrModel: e.target.value }))}
-                        placeholder="whisper-1 / paraformer 等"
+                        placeholder="FunAudioLLM/SenseVoiceSmall / whisper-1"
                         className="h-10 rounded-xl"
                       />
                     </div>

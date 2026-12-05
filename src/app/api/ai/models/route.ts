@@ -41,6 +41,40 @@ const OPENAI_STANDARD_VOICES = [
 const ZAI_CHAT_MODELS = ['glm-4.6（内置默认）', 'glm-4.6v（视觉）']
 const ZAI_ASR_MODELS = ['内置语音识别（自动）']
 
+const SILICONFLOW_DEFAULT_MODEL = 'FunAudioLLM/SenseVoiceSmall'
+
+/** 生成 1 秒 440Hz 单声道 16k WAV（真实 ASR 连通性测试用，不依赖外部素材）。 */
+function makeBeepWav(): Buffer {
+  const sampleRate = 16000
+  const samples = sampleRate
+  const dataSize = samples * 2
+  const buf = Buffer.alloc(44 + dataSize)
+  buf.write('RIFF', 0)
+  buf.writeUInt32LE(36 + dataSize, 4)
+  buf.write('WAVE', 8)
+  buf.write('fmt ', 12)
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)
+  buf.writeUInt16LE(1, 22)
+  buf.writeUInt32LE(sampleRate, 24)
+  buf.writeUInt32LE(sampleRate * 2, 28)
+  buf.writeUInt16LE(2, 32)
+  buf.writeUInt16LE(16, 34)
+  buf.write('data', 36)
+  buf.writeUInt32LE(dataSize, 40)
+  for (let i = 0; i < samples; i += 1) {
+    const v = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 8000)
+    buf.writeInt16LE(v, 44 + i * 2)
+  }
+  return buf
+}
+
+/** Base URL → 完整 /audio/transcriptions 端点（也允许直接填完整端点）。 */
+function asrEndpoint(baseURL: string): string {
+  const raw = baseURL.replace(/\/$/, '')
+  return /\/audio\/transcriptions$/i.test(raw) ? raw : `${raw}/audio/transcriptions`
+}
+
 function readString(v: unknown): string {
   return typeof v === 'string' ? v.trim() : ''
 }
@@ -108,7 +142,11 @@ function filterByKind(models: string[], kind: string): string[] {
     return hits.length > 0 ? hits : models
   }
   if (kind === 'asr') {
-    const hits = models.filter((m) => /whisper|asr|transcri|voice.?recognition|audio.?to.?text/i.test(m))
+    const hits = models.filter((m) =>
+      /whisper|asr|transcri|voice.?recognition|audio.?to.?text|sensevoice|paraformer|funasr|speech.?to.?text/i.test(
+        m,
+      ),
+    )
     return hits.length > 0 ? hits : models
   }
   // chat: 排除明显非对话类
@@ -213,7 +251,74 @@ export async function POST(req: NextRequest) {
           detail: `合成成功（${audio.length} 字节 ${mime}，音色 ${voice || 'alloy'}）`,
         })
       }
-      // chat（含 asr 连通性）：真实最小对话调用
+      if (kind === 'asr') {
+        // 真实转写测试：上传内置 1 秒音频，验证端点 / Key / 模型三者都可用。
+        const endpoint = asrEndpoint(baseURL)
+        const host = (() => {
+          try {
+            return new URL(endpoint).hostname
+          } catch {
+            return ''
+          }
+        })()
+        const isSiliconFlow = /(^|\.)siliconflow\.(cn|com)$/i.test(host)
+        const asrModel =
+          isSiliconFlow && (!model || /^whisper-1$/i.test(model))
+            ? SILICONFLOW_DEFAULT_MODEL
+            : model || 'whisper-1'
+        const form = new FormData()
+        const wav = makeBeepWav()
+        form.append(
+          'file',
+          new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }),
+          'asr-test.wav',
+        )
+        form.append('model', asrModel)
+        form.append('response_format', 'json')
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT)
+        try {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${apiKey}` },
+            body: form,
+            signal: ctrl.signal,
+          })
+          clearTimeout(timer)
+          const raw = await res.text().catch(() => '')
+          if (!res.ok) {
+            let msg = raw.slice(0, 200)
+            try {
+              const j = JSON.parse(raw) as { message?: string; code?: unknown }
+              if (j.message) {
+                msg = `${j.message}${j.code ? `（code ${String(j.code)}）` : ''}`
+              }
+            } catch {
+              /* 原文 */
+            }
+            return NextResponse.json(
+              { error: `识别调用失败 (${res.status}): ${msg}` },
+              { status: 502 },
+            )
+          }
+          let text = ''
+          try {
+            const j = JSON.parse(raw) as { text?: string }
+            text = typeof j.text === 'string' ? j.text : ''
+          } catch {
+            text = raw.trim()
+          }
+          return NextResponse.json({
+            ok: true,
+            detail: `识别连通正常，模型 ${asrModel}${text ? `（返回「${text.slice(0, 20)}」）` : '（返回空文本，属正常）'}`,
+          })
+        } catch (err: unknown) {
+          clearTimeout(timer)
+          const msg = err instanceof Error ? err.message : String(err)
+          return NextResponse.json({ error: `识别调用失败: ${msg}` }, { status: 502 })
+        }
+      }
+      // chat：真实最小对话调用
       const url = `${baseURL.replace(/\/$/, '')}/chat/completions`
       const ctrl = new AbortController()
       const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT)

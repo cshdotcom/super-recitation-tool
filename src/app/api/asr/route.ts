@@ -20,6 +20,27 @@ import { db } from '@/lib/db'
 const SETTINGS_ID = 'singleton'
 /** 单次识别音频上限（字节）。识别不做切片，超限直接报错。 */
 const MAX_ASR_BYTES = 25 * 1024 * 1024
+/** 硅基流动官方转写端点只认自家模型名（whisper-1 会报 Model does not exist）。 */
+const SILICONFLOW_DEFAULT_MODEL = 'FunAudioLLM/SenseVoiceSmall'
+
+/** 从上游错误响应里提取可读信息（OpenAI / 硅基流动都用 {message, code}）。 */
+function friendlyError(status: number, raw: string): string {
+  const text = raw.trim()
+  if (!text) return `HTTP ${status}`
+  try {
+    const j = JSON.parse(text) as {
+      message?: string
+      error?: { message?: string } | string
+      code?: unknown
+    }
+    const msg =
+      typeof j.error === 'string' ? j.error : j.error?.message || j.message || ''
+    if (msg) return `${msg}${j.code ? `（code ${String(j.code)}）` : ''}`
+  } catch {
+    /* 非 JSON：原文截断 */
+  }
+  return text.slice(0, 300)
+}
 
 type AsrProvider = 'zai' | 'custom' | 'browser'
 
@@ -169,49 +190,80 @@ export async function POST(req: NextRequest) {
       const bytes = Buffer.from(await file.arrayBuffer())
       const fileName = file.name || 'audio.webm'
       const mime = file.type || 'audio/webm'
-      const buildForm = (
-        audio: Uint8Array,
-        name: string,
-        type: string,
-        withFormat: boolean
-      ) => {
-        const f = new FormData()
-        f.append('file', new Blob([audio as unknown as BlobPart], { type }), name)
-        f.append('model', settings.model || 'whisper-1')
-        if (settings.language) f.append('language', settings.language)
-        if (withFormat) f.append('response_format', 'json')
-        return f
-      }
       // 允许直接填完整端点（.../audio/transcriptions），否则自动补全
       const rawBase = settings.baseURL.replace(/\/$/, '')
       const endpoint = /\/audio\/transcriptions$/i.test(rawBase)
         ? rawBase
         : `${rawBase}/audio/transcriptions`
+      const host = (() => {
+        try {
+          return new URL(endpoint).hostname
+        } catch {
+          return ''
+        }
+      })()
+      const isSiliconFlow = /(^|\.)siliconflow\.(cn|com)$/i.test(host)
+      // 模型解析：硅基流动必须用官方模型名；误填 whisper-1 直接纠正，
+      // 而不是把错误模型发给上游再收到 400。
+      const configuredModel = settings.model.trim()
+      const defaultModel = isSiliconFlow ? SILICONFLOW_DEFAULT_MODEL : 'whisper-1'
+      let model = configuredModel || defaultModel
+      if (isSiliconFlow && /^whisper-1$/i.test(model)) {
+        model = SILICONFLOW_DEFAULT_MODEL
+      }
+
+      const buildForm = (
+        audio: Uint8Array,
+        name: string,
+        type: string,
+        withFormat: boolean,
+        modelName: string,
+      ) => {
+        const f = new FormData()
+        f.append('file', new Blob([audio as unknown as BlobPart], { type }), name)
+        if (modelName) f.append('model', modelName)
+        if (settings.language) f.append('language', settings.language)
+        if (withFormat) f.append('response_format', 'json')
+        return f
+      }
       const send = (
         withFormat: boolean,
         audio: Uint8Array = bytes,
         name: string = fileName,
-        type: string = mime
+        type: string = mime,
+        modelName: string = model,
       ) =>
         fetch(endpoint, {
           method: 'POST',
           headers: { Authorization: `Bearer ${settings.apiKey}` },
-          body: buildForm(audio, name, type, withFormat),
+          body: buildForm(audio, name, type, withFormat, modelName),
         })
       let res = await send(true)
       if (!res.ok && res.status === 400) {
         const detail = await res.clone().text().catch(() => '')
-        // 上游连 response_format=json 都不认（或只接受 text）：去掉该字段重试一次
-        if (/response_format/i.test(detail)) res = await send(false)
-        // 上游不认 webm/opus 等格式：转成 mp3 再试一次（ffmpeg 不可用则跳过）
-        else if (/format|codec|unsupported|invalid file|decode/i.test(detail)) {
+        // 模型名不被上游接受（硅基流动返回 Model does not exist）：
+        // 自动回退到官方模型再试一次，救回「留空 / 填 whisper-1」的配置。
+        if (
+          isSiliconFlow &&
+          model !== SILICONFLOW_DEFAULT_MODEL &&
+          /model/i.test(detail)
+        ) {
+          model = SILICONFLOW_DEFAULT_MODEL
+          res = await send(true, bytes, fileName, mime, model)
+        } else if (/response_format/i.test(detail)) {
+          // 上游连 response_format=json 都不认（或只接受 text）：去掉该字段重试一次
+          res = await send(false)
+        } else if (/format|codec|unsupported|invalid file|decode/i.test(detail)) {
+          // 上游不认 webm/opus 等格式：转成 mp3 再试一次（ffmpeg 不可用则跳过）
           const mp3 = await transcodeToMp3(bytes as unknown as Buffer)
           if (mp3) res = await send(true, mp3, 'audio.mp3', 'audio/mpeg')
         }
       }
       if (!res.ok) {
         const detail = await res.text().catch(() => '')
-        throw new Error(`第三方 ASR 请求失败 (${res.status}): ${detail.slice(0, 200)}`)
+        throw new Error(
+          `第三方 ASR 请求失败 (${res.status}): ${friendlyError(res.status, detail)}`,
+        )
       }
       const contentType = (res.headers.get('content-type') || '').toLowerCase()
       let text = ''
