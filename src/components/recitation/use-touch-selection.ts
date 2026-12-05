@@ -84,7 +84,9 @@ function caretFromPoint(x: number, y: number, root: HTMLElement): Boundary | nul
     if (!t) return null
     return { node: t, offset: 0 }
   }
-  return { node, offset }
+  // 插入点越界（点到文本行右侧空白）时钳到文本末尾，避免选区跳到下一行
+  const textLen = (node as Text).data.length
+  return { node, offset: Math.min(Math.max(offset, 0), textLen) }
 }
 
 /** 取词：字母/数字/CJK 连串，遇空白与标点断开，长度不设上限。 */
@@ -175,14 +177,17 @@ export function useTouchTextSelection(
       const rects = clientRects.length ? clientRects : [rect]
       const first = rects[0] ?? rect
       const last = rects[rects.length - 1] ?? rect
+      // 手柄锚点限制在视口内（长文本贴边时不会跑出屏幕/超出文字行）
+      const clampX = (v: number) =>
+        Math.min(Math.max(v, 10), Math.max(10, window.innerWidth - 10))
       setSel({
         text,
         top: rect.top,
         bottom: rect.bottom,
         left: rect.left,
         right: rect.right,
-        start: { x: first.left, y: first.top },
-        end: { x: last.right, y: last.bottom },
+        start: { x: clampX(first.left), y: first.top },
+        end: { x: clampX(last.right), y: last.bottom },
       })
     },
     [],

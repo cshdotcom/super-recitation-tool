@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: false,
   },
   reactStrictMode: false,
+  // @napi-rs/canvas 是原生模块（.node 二进制），Turbopack 无法作为 ESM chunk 打包；
+  // 只在「扫描版 PDF 逐页栅格化」用到，外部化后由 standalone 的 node_modules 直接 require。
+  serverExternalPackages: ["@napi-rs/canvas"],
   // 不再使用 serverExternalPackages —— 把 pdf-parse / mammoth 全部打包进
   // server bundle，使 standalone 输出真正自包含，不依赖 nft 追踪外部包。
   // 之前 externalize 导致 nft 漏复制 mammoth 依赖树 → 生产 /api/parse 500。

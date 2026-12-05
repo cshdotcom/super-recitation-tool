@@ -240,6 +240,7 @@ export function ReaderView({
   const [chunkTitlesLoading, setChunkTitlesLoading] = React.useState(false)
   /** 折叠成「先想再看」的区块（只显示核心标题 + 查看原文）。 */
   const [collapsedChunks, setCollapsedChunks] = React.useState<Set<number>>(new Set())
+  const [generatingChunk, setGeneratingChunk] = React.useState<number | null>(null)
   const [chunkTitleEdit, setChunkTitleEdit] = React.useState<{ index: number; draft: string } | null>(
     null,
   )
@@ -738,6 +739,40 @@ export function ReaderView({
     }
   }, [activeChunks, setChunkTitleMap, setChunkTitlesVisible])
 
+  /** 只为某一个区块生成标题（每个区块下方各自一个入口）。 */
+  const handleAiChunkTitleOne = React.useCallback(
+    async (index: number) => {
+      const text = activeChunks?.[index]
+      if (!text) {
+        toast.info('这一块暂无内容，先分块后再生成')
+        return
+      }
+      setGeneratingChunk(index)
+      try {
+        const res = await fetch('/api/title', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chunks: [text] }),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          titles?: string[]
+          error?: string
+        }
+        if (!res.ok) throw new Error(data.error || '生成失败')
+        const t = (data.titles?.[0] || '').trim()
+        if (!t) throw new Error('AI 没有返回标题')
+        setChunkTitleMap((prev) => ({ ...prev, [String(index)]: t }))
+        setChunkTitlesVisible(true)
+        toast.success(`第 ${index + 1} 块标题：${t}`)
+      } catch (err) {
+        toast.error('生成失败：' + (err instanceof Error ? err.message : '未知错误'))
+      } finally {
+        setGeneratingChunk(null)
+      }
+    },
+    [activeChunks, setChunkTitleMap, setChunkTitlesVisible],
+  )
+
   /** 单个区块：正文 ↔ 核心标题（先想再看）。 */
   const toggleChunkCollapse = React.useCallback((index: number) => {
     setCollapsedChunks((prev) => {
@@ -1071,6 +1106,8 @@ export function ReaderView({
               onEditChunkTitle={(i) =>
                 setChunkTitleEdit({ index: i, draft: chunkTitleMap[String(i)] ?? '' })
               }
+              onGenerateChunkTitle={(i) => void handleAiChunkTitleOne(i)}
+              generatingChunk={generatingChunk}
             />
           )}
 

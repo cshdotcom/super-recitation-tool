@@ -355,11 +355,16 @@ export async function POST(req: NextRequest) {
         }
         const effVoice = voice || (ttsProvider === 'custom' ? 'alloy' : 'tongtong')
 
-        const { synthesize, ttsCacheHash } = await import('@/lib/tts-engine')
+        const { synthesize, ttsCacheHash, mergeAudios } = await import('@/lib/tts-engine')
         const uploadIds: { uploadId: string; title: string }[] = []
+        const generated: { audio: Buffer; mime: string }[] = []
         for (const item of items) {
           // 命中缓存直接复用；否则合成并写缓存（省 token：分享与朗读共用缓存）
-          const hash = ttsCacheHash(ttsProvider, effVoice, speed, item.text)
+          const hash = ttsCacheHash(ttsProvider, effVoice, speed, item.text, {
+            model: engineSettings.model,
+            baseURL: engineSettings.baseURL,
+            chunkMax: Number(ttsRow?.ttsChunkMax) || 900,
+          })
           let audio: Buffer | null = null
           let mime = 'audio/wav'
           const cached = await db.ttsCache.findUnique({ where: { textHash: hash } }).catch(() => null)
@@ -410,6 +415,23 @@ export async function POST(req: NextRequest) {
             },
           })
           uploadIds.push({ uploadId: up.id, title: item.title || item.text.slice(0, 30) })
+          generated.push({ audio, mime })
+        }
+
+        // 合并为一个音频分享：访客端只看到一条完整朗读，而不是十几段
+        if (body.merge === true && generated.length > 0) {
+          const merged = mergeAudios(generated)
+          if (merged) {
+            const up = await db.upload.create({
+              data: {
+                mime: merged.mime,
+                data: merged.audio.toString('base64'),
+                bytes: merged.audio.length,
+              },
+            })
+            uploadIds.length = 0
+            uploadIds.push({ uploadId: up.id, title: `${cardTitle} · 完整朗读` })
+          }
         }
 
         const meta = JSON.stringify({ items: uploadIds, sourceCardId: cardId })

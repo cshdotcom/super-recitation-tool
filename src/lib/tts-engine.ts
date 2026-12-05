@@ -89,7 +89,9 @@ async function synthesizeCustomChunk(opts: {
   voice: string
   speed: number
 }): Promise<{ buffer: Buffer; contentType: string }> {
-  const url = `${opts.baseURL.replace(/\/$/, '')}/audio/speech`
+  // 允许用户直接填完整端点（如 https://x/v1/audio/speech），不再重复拼接
+  const base = opts.baseURL.replace(/\/$/, '')
+  const url = /\/audio\/speech$/i.test(base) ? base : `${base}/audio/speech`
   const res = await fetch(url, {
     method: 'POST',
     headers: {
@@ -123,13 +125,35 @@ async function synthesizeCustomChunk(opts: {
   } catch {
     throw new Error('第三方 TTS 返回格式异常（既非 audio 也非 JSON）')
   }
-  const b64 = [payload.b64, payload.audio_b64, payload.data].find(
-    (v) => typeof v === 'string' && v.length > 0,
-  )
+  const inner =
+    payload.data && typeof payload.data === 'object'
+      ? (payload.data as Record<string, unknown>)
+      : {}
+  // 兼容各家 JSON 信封：b64 / audio_b64 / audio / data / data.audio / data.b64
+  const b64 = [
+    payload.b64,
+    payload.audio_b64,
+    payload.audio,
+    payload.data,
+    inner.audio,
+    inner.b64,
+    inner.audio_b64,
+  ].find((v) => typeof v === 'string' && v.length > 0)
   if (typeof b64 === 'string') {
-    return { buffer: Buffer.from(b64, 'base64'), contentType: 'audio/mpeg' }
+    // dataURI 也支持：data:audio/mp3;base64,xxxx
+    const m = /^data:([^;,]+);base64,(.+)$/i.exec(b64)
+    const fmt = typeof payload.format === 'string' ? payload.format.toLowerCase() : ''
+    const mime = m
+      ? m[1].toLowerCase()
+      : fmt.includes('wav')
+        ? 'audio/wav'
+        : fmt.includes('ogg')
+          ? 'audio/ogg'
+          : 'audio/mpeg'
+    const data = m ? m[2] : b64
+    return { buffer: Buffer.from(data, 'base64'), contentType: mime }
   }
-  throw new Error('第三方 TTS 返回 JSON 中缺少音频数据（b64/audio_b64/data）')
+  throw new Error('第三方 TTS 返回 JSON 中缺少音频数据（b64/audio_b64/audio/data）')
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -156,6 +180,8 @@ export async function synthesize(opts: {
     }
     const v = voice || 'alloy'
     const parts: Buffer[] = []
+    const wavPcms: Buffer[] = []
+    let wavFmt: FmtInfo | null = null
     let upstreamType = ''
     for (const chunk of chunks) {
       // 单块重试：长文一次要发十几个请求，任何一块瞬时失败都不该让整篇朗读报废，
@@ -186,7 +212,21 @@ export async function synthesize(opts: {
           : new Error(`第 ${parts.length + 1}/${chunks.length} 段合成失败`)
       }
       if (!upstreamType) upstreamType = r.contentType
-      parts.push(r.buffer)
+      // WAV 不能按字节拼接（每块都有自己的 44 字节头），要拆出 PCM 再合成一条
+      if (r.contentType.includes('wav')) {
+        const parsed = parseWav(r.buffer)
+        if (!wavFmt) wavFmt = parsed.fmt
+        wavPcms.push(parsed.pcm)
+      } else {
+        parts.push(r.buffer)
+      }
+    }
+    if (wavPcms.length > 0 && parts.length === 0) {
+      const audio = buildWav(
+        Buffer.concat(wavPcms),
+        wavFmt ?? { channels: 1, sampleRate: 24000, bitsPerSample: 16 },
+      )
+      return { audio, mime: 'audio/wav' }
     }
     const audio = Buffer.concat(parts)
     return { audio, mime: upstreamType || 'audio/mpeg' }
@@ -247,10 +287,49 @@ export function ttsCacheHash(
   voice: string,
   speed: number,
   text: string,
+  extra?: { model?: string; baseURL?: string; chunkMax?: number },
 ): string {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- 仅服务端用到，避免把 node:crypto 打进客户端包
   const { createHash } = require('node:crypto') as typeof import('node:crypto')
+  // v2：缓存键必须把「音色 + 模型 + 端点 + 分片上限」全部算进去。
+  // 只按 provider|voice|speed|text 会在换模型 / 换端点 / 调分片长度后命中旧音频，
+  // 出现「点了别的音色却放上一条声音」这类串音（v2.16.0 修复）。
+  const model = (extra?.model || '').trim()
+  const endpoint = (extra?.baseURL || '').trim().replace(/\/+$/, '').toLowerCase()
+  const chunkMax = extra?.chunkMax ?? 0
   return createHash('sha256')
-    .update(`${provider}|${voice}|${speed.toFixed(2)}|${text}`)
+    .update(`v2|${provider}|${voice}|${speed.toFixed(2)}|${model}|${endpoint}|${chunkMax}|${text}`)
     .digest('hex')
+}
+
+/**
+ * 合并多段音频为一条：
+ *   • 全 WAV → 各自拆 PCM（丢弃 44 字节头）后合成一条标准 WAV；
+ *   • 其他（mp3/ogg）→ 顺序拼接帧，主流播放器可直接连续播放。
+ * 任一段为空则跳过；全部为空返回 null。
+ */
+export function mergeAudios(
+  parts: { audio: Buffer; mime: string }[],
+): { audio: Buffer; mime: string } | null {
+  const list = parts.filter((x) => x.audio.length > 0)
+  if (list.length === 0) return null
+  const allWav = list.every((x) => x.mime.includes('wav'))
+  if (allWav) {
+    const pcms: Buffer[] = []
+    let fmt: FmtInfo | null = null
+    for (const p of list) {
+      const parsed = parseWav(p.audio)
+      if (!fmt) fmt = parsed.fmt
+      pcms.push(parsed.pcm)
+    }
+    return {
+      audio: buildWav(pcms.length === 1 ? pcms[0] : Buffer.concat(pcms), fmt ?? {
+        channels: 1,
+        sampleRate: 24000,
+        bitsPerSample: 16,
+      }),
+      mime: 'audio/wav',
+    }
+  }
+  return { audio: Buffer.concat(list.map((x) => x.audio)), mime: list[0].mime }
 }

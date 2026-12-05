@@ -1136,6 +1136,50 @@ async function parseImageOcr(buffer: Buffer, mime: string): Promise<string> {
 }
 
 /**
+ * 扫描版 / 图片版 PDF：逐页栅格化后再处理。
+ * mode='ocr'    → 每页渲染成 PNG 交给视觉模型识别，按「## 第 N 页」拼接；
+ * mode='images' → 每页渲染成 PNG 存进 /api/upload，正文按原页序插入图片块，
+ *                 用于「AI 也识别不出来」的排版保留（图片仍在对应位置）。
+ * 页数上限 60，单页失败跳过并记录，不因一页失败拖垮整本。
+ */
+async function rasterizePdf(
+  buffer: Buffer,
+  mode: 'ocr' | 'images',
+): Promise<{ content: string; pages: number; failed: number[] }> {
+  const { getDocumentProxy, renderPageAsImage } = await import('unpdf')
+  const doc = await getDocumentProxy(new Uint8Array(buffer))
+  const total = Math.min(doc.numPages, 60)
+  const parts: string[] = []
+  const failed: number[] = []
+  for (let i = 1; i <= total; i++) {
+    try {
+      const png = (await renderPageAsImage(doc, i, {
+        scale: 2,
+        toDataURL: false,
+        // Node 环境必须显式提供 canvas 实现（unpdf 不会自己 require）
+        canvasImport: () => import('@napi-rs/canvas'),
+      })) as Uint8Array
+      const buf = Buffer.from(png)
+      if (mode === 'images') {
+        const url = await saveImageToUpload(buf, 'image/png')
+        if (url) parts.push(`![第 ${i} 页](${url})`)
+        else failed.push(i)
+      } else {
+        const text = await parseImageOcr(buf, 'image/png')
+        if (text.trim()) parts.push(`## 第 ${i} 页\n\n${text.trim()}`)
+        else failed.push(i)
+      }
+    } catch (e) {
+      console.error(`[POST /api/parse] pdf page ${i} failed:`, e)
+      failed.push(i)
+    }
+  }
+  const closable = doc as unknown as { destroy?: () => Promise<void> }
+  await closable.destroy?.().catch(() => {})
+  return { content: parts.join('\n\n'), pages: total, failed }
+}
+
+/**
  * 音频转码兜底：ASR 后端只认 WAV/WebM，mp3/m4a/flac 等常见格式先用 ffmpeg
  * 转成低码率 WebM 再送识别。ffmpeg 不存在或转码失败时原样返回（由后端报错，
  * 错误信息会被 parseAudioAsr 翻译成友好中文提示）。
@@ -1377,6 +1421,55 @@ export async function POST(req: NextRequest) {
         // 错误不再只进服务端日志：把引擎真实报错回传给前端（截断防膨胀），
         // 避免一律误导为「扫描版 PDF」
         pdfEngineErrors = errors.map((e) => e.slice(0, 160))
+      }
+
+      // 没有文字层（扫描版/图片版 PDF）：不直接判失败，先问用户想怎么处理
+      if (!content) {
+        const pdfMode = String(formData?.get('pdfMode') || '')
+        let pageCount = 0
+        try {
+          const { getDocumentProxy } = await import('unpdf')
+          const probe = await getDocumentProxy(new Uint8Array(buffer))
+          pageCount = probe.numPages
+          const closable = probe as unknown as { destroy?: () => Promise<void> }
+          await closable.destroy?.().catch(() => {})
+        } catch {
+          /* 页数探测失败不影响后续判断 */
+        }
+        if (pdfMode !== 'ocr' && pdfMode !== 'images') {
+          return NextResponse.json(
+            {
+              error: '这是扫描版 / 图片版 PDF，没有文字层',
+              code: 'pdf_scanned',
+              needsChoice: true,
+              pages: pageCount,
+            },
+            { status: 422 },
+          )
+        }
+        const raster = await withTimeout(
+          rasterizePdf(buffer, pdfMode),
+          pdfMode === 'ocr' ? '扫描件识别' : '页面转图片',
+          pdfMode === 'ocr' ? 300000 : 120000,
+        )
+        content = raster.content
+        // 逐页处理全失败：给出可操作的下一步，而不是「无文字层」的老文案
+        if (!content) {
+          return NextResponse.json(
+            {
+              error:
+                pdfMode === 'ocr'
+                  ? 'AI 识别没有成功（可能是未配置支持图片的模型，或模型限流）。可以改用「保留为图片」导入，或稍后重试。'
+                  : '页面转图片失败，请检查文件是否损坏，或改用「AI 识别文字」重试。',
+              code: pdfMode === 'ocr' ? 'pdf_ocr_failed' : 'pdf_raster_failed',
+              failedPages: raster.failed,
+            },
+            { status: 422 },
+          )
+        }
+        if (raster.failed.length > 0) {
+          console.warn('[POST /api/parse] pdf raster partial:', raster.failed.join(','))
+        }
       }
     } else if (kind === 'docx') {
       if (!isZipBuffer(buffer)) {

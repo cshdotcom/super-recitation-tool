@@ -108,9 +108,13 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // ---- 缓存命中：相同内容（provider|voice|speed|text）直接复用 ----
+    // ---- 缓存命中：provider|voice|speed|模型|端点|分片上限|text 全一致才复用 ----
     const voice = provider === 'custom' ? rawVoice || 'alloy' : rawVoice || 'tongtong'
-    const hash = ttsCacheHash(provider, voice, speed, text)
+    const hash = ttsCacheHash(provider, voice, speed, text, {
+      model: settings.model,
+      baseURL: settings.baseURL,
+      chunkMax: settings.chunkMax,
+    })
     try {
       const cached = await db.ttsCache.findUnique({ where: { textHash: hash } })
       if (cached && cached.data && cached.bytes > 0) {

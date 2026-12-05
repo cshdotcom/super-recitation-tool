@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import JSZip from 'jszip'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
-import { synthesize, ttsCacheHash, type TtsProvider } from '@/lib/tts-engine'
+import { mergeAudios, synthesize, ttsCacheHash, type TtsProvider } from '@/lib/tts-engine'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -74,7 +74,11 @@ async function synthWithCache(opts: {
   fromCache: boolean
 }): Promise<{ audio: Buffer; mime: string; cached: boolean } | null> {
   const { text, voice, speed, provider, settings, cardId, cardTitle, fromCache } = opts
-  const hash = ttsCacheHash(provider, voice, speed, text)
+  const hash = ttsCacheHash(provider, voice, speed, text, {
+    model: settings.model,
+    baseURL: settings.baseURL,
+    chunkMax: settings.chunkMax,
+  })
   const cached = await db.ttsCache.findUnique({ where: { textHash: hash } }).catch(() => null)
   if (cached && cached.data && cached.bytes > 0) {
     void db.ttsCache
@@ -86,8 +90,11 @@ async function synthWithCache(opts: {
     return { audio: Buffer.from(cached.data, 'base64'), mime: cached.mime, cached: true }
   }
   if (fromCache) {
-    // 只导缓存模式：先按请求口径找，找不到再按纯文本匹配任意缓存行
-    const alt = await db.ttsCache.findFirst({ where: { text } }).catch(() => null)
+    // 只导缓存模式：先按完整口径找；兜底也必须限定同一音色/引擎/语速，
+    // 否则会把别的音色的缓存当成当前音色导出（串音）
+    const alt = await db.ttsCache
+      .findFirst({ where: { text, provider, voice, speed } })
+      .catch(() => null)
     if (alt && alt.data) {
       return { audio: Buffer.from(alt.data, 'base64'), mime: alt.mime, cached: true }
     }
@@ -136,6 +143,8 @@ export async function POST(req: NextRequest) {
       speed?: unknown
       provider?: unknown
       fromCache?: unknown
+      /** true = 多块合并成一条音频（一个文件）而不是 ZIP 分块 */
+      merge?: unknown
     }
 
     // 解析 books：[{ cardId, cardTitle, blocks: [{ index, text }] }]
@@ -191,6 +200,7 @@ export async function POST(req: NextRequest) {
           ? 'alloy'
           : 'tongtong'
     const fromCache = body?.fromCache === true
+    const merge = body?.merge === true
 
     // ---- 逐块合成（命中缓存直接复用）----
     const files: { path: string; audio: Buffer; mime: string }[] = []
@@ -242,6 +252,27 @@ export async function POST(req: NextRequest) {
         { error: fromCache ? '所选内容暂无缓存音频（请先朗读一遍再导出缓存）' : '合成失败' },
         { status: 404 },
       )
+    }
+
+    // ---- 合并模式：所有块压成一条音频（一个文件，方便整段播放/转存）----
+    if (merge) {
+      const merged = mergeAudios(files.map((f) => ({ audio: f.audio, mime: f.mime })))
+      if (!merged) {
+        return NextResponse.json({ error: '合成失败，没有可合并的音频' }, { status: 404 })
+      }
+      const ext = merged.mime.includes('wav') ? 'wav' : 'mp3'
+      const name = safeName(
+        books.map((b) => b.cardTitle).filter(Boolean).join('-') || '朗读',
+        '朗读',
+      )
+      return new NextResponse(new Uint8Array(merged.audio), {
+        status: 200,
+        headers: {
+          'Content-Type': merged.mime,
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${name}.${ext}`)}`,
+          'Content-Length': String(merged.audio.length),
+        },
+      })
     }
 
     // ---- 单文件：直接附件下载；多文件：ZIP（按区块分区）----

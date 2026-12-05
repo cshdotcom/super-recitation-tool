@@ -2,7 +2,19 @@
 
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { Copy, Eraser, Eye, EyeOff, Flag, GripVertical, Pencil, RotateCcw, Volume2 } from 'lucide-react'
+import {
+  Copy,
+  Eraser,
+  Eye,
+  EyeOff,
+  Flag,
+  GripVertical,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  Sparkles,
+  Volume2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 
@@ -302,6 +314,10 @@ interface ClozeTextProps {
   collapsedChunks?: Set<number> | null
   onToggleChunkCollapse?: (index: number) => void
   onEditChunkTitle?: (index: number) => void
+  /** 单块生成 AI 标题（每个区块下方各自一个入口）。 */
+  onGenerateChunkTitle?: (index: number) => void
+  /** 正在生成标题的区块序号（-1 表示批量）。 */
+  generatingChunk?: number | null
 }
 
 interface BlankPos {
@@ -342,6 +358,8 @@ export function ClozeText({
   collapsedChunks = null,
   onToggleChunkCollapse,
   onEditChunkTitle,
+  onGenerateChunkTitle,
+  generatingChunk = null,
 }: ClozeTextProps) {
   const containerRef = React.useRef<HTMLDivElement>(null)
   const rootRef = React.useRef<HTMLDivElement>(null)
@@ -1971,36 +1989,93 @@ export function ClozeText({
             wrap(body)
           )}
 
-          {/* 区块标题：每个区块各一条，列在区块下方；可整篇隐藏 */}
-          {chunkTitlesVisible && title && (
-            <div className="mt-3 flex items-start gap-2 border-t border-border/70 pt-2">
-              <span className="mt-0.5 shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
-                区块标题
-              </span>
-              <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-foreground/90">
-                {title}
-              </p>
-              {!collapsed && onToggleChunkCollapse && (
-                <button
-                  type="button"
-                  aria-label={`把第 ${ci + 1} 块折叠成核心标题`}
-                  title="先想再看：折叠正文，只留标题"
-                  onClick={() => onToggleChunkCollapse(ci)}
-                  className="relative flex h-6 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[11px] text-emerald-700 after:absolute after:-inset-y-1.5 after:inset-x-0 after:rounded-full after:content-[''] hover:bg-emerald-500/10"
-                >
-                  <EyeOff className="size-3" strokeWidth={1.75} />
-                  先想再看
-                </button>
-              )}
-              {onEditChunkTitle && (
-                <button
-                  type="button"
-                  aria-label={`编辑第 ${ci + 1} 块的标题`}
-                  onClick={() => onEditChunkTitle(ci)}
-                  className="relative flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-1.5 after:rounded-full after:content-[''] hover:bg-muted hover:text-foreground"
-                >
-                  <Pencil className="size-3" strokeWidth={1.75} />
-                </button>
+          {/* 区块标题：每个区块下方各一条（各自生成 / 编辑 / 折叠），可整篇隐藏 */}
+          {chunkTitlesVisible && (
+            <div className="mt-3 border-t border-border/70 pt-2">
+              {title ? (
+                <div className="flex items-start gap-2">
+                  <span className="mt-0.5 shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                    核心标题
+                  </span>
+                  {collapsed ? (
+                    <span className="min-w-0 flex-1 text-[11px] text-muted-foreground">
+                      正文已折叠，只显示核心标题
+                    </span>
+                  ) : (
+                    <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-foreground/90">
+                      {title}
+                    </p>
+                  )}
+                  {!collapsed && onToggleChunkCollapse && (
+                    <button
+                      type="button"
+                      aria-label={`把第 ${ci + 1} 块折叠成核心标题`}
+                      title="先想再看：折叠正文，只留标题"
+                      onClick={() => onToggleChunkCollapse(ci)}
+                      className="relative flex h-6 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[11px] text-emerald-700 after:absolute after:-inset-y-1.5 after:inset-x-0 after:rounded-full after:content-[''] hover:bg-emerald-500/10"
+                    >
+                      <EyeOff className="size-3" strokeWidth={1.75} />
+                      先想再看
+                    </button>
+                  )}
+                  {onGenerateChunkTitle && (
+                    <button
+                      type="button"
+                      aria-label={`重新生成第 ${ci + 1} 块的标题`}
+                      title="用 AI 重新生成这一块的标题"
+                      disabled={generatingChunk === ci}
+                      onClick={() => onGenerateChunkTitle(ci)}
+                      className="relative flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-1.5 after:rounded-full after:content-[''] hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      {generatingChunk === ci ? (
+                        <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                      ) : (
+                        <Sparkles className="size-3" strokeWidth={1.75} />
+                      )}
+                    </button>
+                  )}
+                  {onEditChunkTitle && (
+                    <button
+                      type="button"
+                      aria-label={`编辑第 ${ci + 1} 块的标题`}
+                      onClick={() => onEditChunkTitle(ci)}
+                      className="relative flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-1.5 after:rounded-full after:content-[''] hover:bg-muted hover:text-foreground"
+                    >
+                      <Pencil className="size-3" strokeWidth={1.75} />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    核心标题
+                  </span>
+                  {onGenerateChunkTitle ? (
+                    <button
+                      type="button"
+                      disabled={generatingChunk === ci}
+                      onClick={() => onGenerateChunkTitle(ci)}
+                      className="flex h-7 items-center gap-1 rounded-full border border-emerald-600/40 px-2.5 text-[11px] text-emerald-700 transition-colors hover:bg-emerald-500/10 disabled:opacity-50"
+                    >
+                      {generatingChunk === ci ? (
+                        <Loader2 className="size-3 animate-spin" strokeWidth={1.75} />
+                      ) : (
+                        <Sparkles className="size-3" strokeWidth={1.75} />
+                      )}
+                      AI 生成本块标题
+                    </button>
+                  ) : null}
+                  {onEditChunkTitle && (
+                    <button
+                      type="button"
+                      onClick={() => onEditChunkTitle(ci)}
+                      className="flex h-7 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <Pencil className="size-3" strokeWidth={1.75} />
+                      手动填写
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

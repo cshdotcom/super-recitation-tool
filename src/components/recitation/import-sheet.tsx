@@ -160,7 +160,10 @@ export function ImportSheet({
     }
   }
 
-  const handleTextFile = async (file: File) => {
+  /** 扫描版 PDF 的二次选择：AI 识别文字 / 保留为图片（按原页序插入） */
+  const [pdfChoice, setPdfChoice] = React.useState<{ file: File; pages: number } | null>(null)
+
+  const parseFile = async (file: File, pdfMode?: 'ocr' | 'images') => {
     // 音频放宽到 30MB（服务端 ASR 同步支持），其余类型 15MB
     const audio = isAudioFile(file)
     const maxBytes = audio ? 30 * 1024 * 1024 : 15 * 1024 * 1024
@@ -173,17 +176,33 @@ export function ImportSheet({
       ? '正在语音转文字'
       : isImageFile(file)
         ? '正在AI识别图片文字'
-        : '正在解析'
+        : pdfMode === 'ocr'
+          ? '正在逐页AI识别'
+          : '正在解析'
     const toastId = toast.loading(`${verb}「${file.name}」…`)
     try {
       const fd = new FormData()
       fd.append('file', file)
       // PDF 多引擎解析链：携带当前选择的引擎（auto/unpdf/pdf-parse）
       fd.append('engine', pdfEngine)
+      if (pdfMode) fd.append('pdfMode', pdfMode)
       const res = await fetch('/api/parse', { method: 'POST', body: fd })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         const isPdfFile = /\.pdf$/i.test(file.name) || file.type === 'application/pdf'
+        // 扫描版 / 图片版 PDF：弹出选择，让用户决定识别文字还是保留图片
+        if (res.status === 422 && isPdfFile && data?.code === 'pdf_scanned') {
+          toast.dismiss(toastId)
+          setPdfChoice({ file, pages: Number(data.pages) || 0 })
+          return
+        }
+        // AI 识别全失败：回到选择面板，让用户改走「保留为图片」
+        if (res.status === 422 && isPdfFile && data?.code === 'pdf_ocr_failed') {
+          toast.dismiss(toastId)
+          toast.info('AI 识别没成功，可以改成「保留为图片」导入')
+          setPdfChoice({ file, pages: 0 })
+          return
+        }
         const base =
           res.status === 401
             ? '登录状态已过期，请重新登录后再上传文件'
@@ -205,6 +224,7 @@ export function ImportSheet({
         keywords: [],
       })
       onOpenChange(false)
+      setPdfChoice(null)
     } catch (err) {
       // 区分网络中断与服务器报错，提示更人性化
       const networkDown =
@@ -221,6 +241,10 @@ export function ImportSheet({
     } finally {
       setOcrLoading(null)
     }
+  }
+
+  const handleTextFile = async (file: File) => {
+    await parseFile(file)
   }
 
   const handleEntry = (key: EntryKey) => {
@@ -449,6 +473,65 @@ export function ImportSheet({
             </div>
           </div>
         )}
+      </BottomSheet>
+
+      {/* 扫描版 / 图片版 PDF：先问用户怎么处理，不硬判失败 */}
+      <BottomSheet
+        open={!!pdfChoice}
+        onOpenChange={(o) => {
+          if (!o) setPdfChoice(null)
+        }}
+        title="这份 PDF 是扫描件"
+      >
+        <div className="flex flex-col gap-4 px-2 pb-6 pt-4">
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            没有检测到文字层{pdfChoice?.pages ? `（共 ${pdfChoice.pages} 页）` : ''}。
+            {pdfChoice && pdfChoice.pages > 60
+              ? '页数较多，最多处理前 60 页。'
+              : '请选择处理方式：'}
+          </p>
+          <button
+            type="button"
+            className="rounded-2xl border p-4 text-left transition-colors hover:bg-muted/60"
+            onClick={() => {
+              const c = pdfChoice
+              setPdfChoice(null)
+              if (c) void parseFile(c.file, 'ocr')
+            }}
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Sparkles className="size-4 text-primary" />
+              AI 识别文字（推荐）
+            </div>
+            <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              逐页调用视觉模型转成可编辑文字，段落会按页标注；页数多时耗时较长。
+            </div>
+          </button>
+          <button
+            type="button"
+            className="rounded-2xl border p-4 text-left transition-colors hover:bg-muted/60"
+            onClick={() => {
+              const c = pdfChoice
+              setPdfChoice(null)
+              if (c) void parseFile(c.file, 'images')
+            }}
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <ImagePlus className="size-4 text-emerald-600" />
+              保留为图片（按原页序插入）
+            </div>
+            <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              每页转成一张图片插进正文对应位置，排版和图表不会丢；文字不可直接编辑。
+            </div>
+          </button>
+          <Button
+            variant="ghost"
+            className="h-11 rounded-full text-muted-foreground"
+            onClick={() => setPdfChoice(null)}
+          >
+            取消
+          </Button>
+        </div>
       </BottomSheet>
 
       <CameraCapture

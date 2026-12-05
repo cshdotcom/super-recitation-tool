@@ -16,6 +16,7 @@ import {
   List,
   ListChecks,
   Loader2,
+  Merge,
   Pause,
   Pencil,
   Play,
@@ -497,6 +498,28 @@ export function TtsPlayer({
     }
   }, [])
 
+  /** 导出/分享时是否合并成一条音频（用户选择，本地记住）。 */
+  const [mergeAudio, setMergeAudio] = React.useState(false)
+  React.useEffect(() => {
+    try {
+      setMergeAudio(window.localStorage.getItem('tts:merge-audio') === '1')
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  }, [])
+  const toggleMergeAudio = React.useCallback(() => {
+    setMergeAudio((v) => {
+      const next = !v
+      try {
+        window.localStorage.setItem('tts:merge-audio', next ? '1' : '0')
+      } catch {
+        /* 忽略 */
+      }
+      toast.info(next ? '导出/分享将合并为一个音频' : '导出/分享将按区块分开')
+      return next
+    })
+  }, [])
+
   /** 导出的块序号：勾选了就导勾选的，否则全部（可勾选多个或所有）。 */
   const exportIdxs = React.useCallback((): number[] => {
     if (selMode && selSet.size > 0) return [...selSet].sort((a, b) => a - b)
@@ -533,6 +556,7 @@ export function TtsPlayer({
           voice: eng.voice,
           speed: eng.speed,
           provider: eng.provider,
+          merge: mergeAudio,
         }),
       })
       if (!res.ok) {
@@ -552,7 +576,9 @@ export function TtsPlayer({
       toast.success(
         idxs.length === 1
           ? '已导出该块朗读'
-          : `已导出 ${idxs.length} 块朗读（ZIP 按区块分区）`,
+          : mergeAudio
+            ? `已合并导出为 1 个音频（${idxs.length} 块）`
+            : `已导出 ${idxs.length} 块朗读（ZIP 按区块分区）`,
         { id: tid },
       )
     } catch (err) {
@@ -560,7 +586,7 @@ export function TtsPlayer({
     } finally {
       setTtsBusy(false)
     }
-  }, [ttsBusy, exportIdxs, currentEngine, cardId, cardTitle, sentences])
+  }, [ttsBusy, exportIdxs, currentEngine, cardId, cardTitle, sentences, mergeAudio])
 
   /** 分享选中/全部朗读 → 生成 /s/<token> 公开链接（分享列表可管理）。 */
   const shareSelected = React.useCallback(async () => {
@@ -593,6 +619,7 @@ export function TtsPlayer({
           voice: eng.voice,
           speed: eng.speed,
           days: 0,
+          merge: mergeAudio,
         }),
       })
       const data = (await res.json().catch(() => ({}))) as {
@@ -603,7 +630,10 @@ export function TtsPlayer({
       const link = `${window.location.origin}/s/${data.share.token}`
       try {
         await navigator.clipboard.writeText(link)
-        toast.success(`朗读分享链接已复制（${idxs.length} 块，永久有效，可在分享管理中取消）`, { id: tid })
+        toast.success(
+          `朗读分享链接已复制（${mergeAudio ? '已合并为一条音频' : `${idxs.length} 块`}，永久有效，可在分享管理中取消）`,
+          { id: tid },
+        )
       } catch {
         toast.info(`分享链接：${link}`, { id: tid })
       }
@@ -1500,6 +1530,21 @@ export function TtsPlayer({
             >
               <Share2 className="size-4" strokeWidth={1.75} />
             </Button>
+            <button
+              type="button"
+              aria-pressed={mergeAudio}
+              title="导出/分享时把多个区块合并成一条音频"
+              onClick={toggleMergeAudio}
+              className={cn(
+                'ml-1 flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] transition-colors',
+                mergeAudio
+                  ? 'border-emerald-600/50 bg-emerald-500/10 text-emerald-700'
+                  : 'border-border text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Merge className="size-3" strokeWidth={1.75} />
+              合并
+            </button>
             <span className="ml-auto text-[11px] leading-tight text-muted-foreground/80">
               {selMode
                 ? `已勾选 ${selSet.size} 块 · 未勾选时导出/分享全部`

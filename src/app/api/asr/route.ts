@@ -11,6 +11,7 @@
 //   browser -> SpeechRecognition on the client; the server only answers 400
 //              browser_mode (graceful fallback — the client normally won't
 //              call this endpoint in that mode).
+import { spawn } from 'node:child_process'
 import { NextRequest, NextResponse } from 'next/server'
 import { getZAI } from '@/lib/zai'
 import { getSessionUser } from '@/lib/auth'
@@ -40,6 +41,7 @@ async function getAsrSettings(): Promise<{
   baseURL: string
   apiKey: string
   model: string
+  language: string
 }> {
   try {
     const row = (await db.settings.findUnique({
@@ -50,11 +52,55 @@ async function getAsrSettings(): Promise<{
       baseURL: readString(row?.asrBaseURL),
       apiKey: readString(row?.asrApiKey),
       model: readString(row?.asrModel),
+      language: readString(row?.asrLanguage),
     }
   } catch {
     // Schema/migration not applied yet — fall back to the built-in z-ai SDK.
-    return { provider: 'zai', baseURL: '', apiKey: '', model: '' }
+    return { provider: 'zai', baseURL: '', apiKey: '', model: '', language: '' }
   }
+}
+
+/** ffmpeg 转 mp3：上游不认 webm/opus/m4a 时兜底。失败返回 null（不改原逻辑）。 */
+function transcodeToMp3(input: Buffer): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    try {
+      const proc = spawn('ffmpeg', [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        'pipe:0',
+        '-vn',
+        '-ac',
+        '1',
+        '-ar',
+        '16000',
+        '-b:a',
+        '64k',
+        '-f',
+        'mp3',
+        'pipe:1',
+      ])
+      const out: Buffer[] = []
+      let done = false
+      const finish = (v: Buffer | null) => {
+        if (done) return
+        done = true
+        resolve(v)
+      }
+      proc.stdout.on('data', (d: Buffer) => out.push(d))
+      proc.stderr.on('data', () => {})
+      proc.on('error', () => finish(null))
+      proc.on('close', (code) => {
+        if (code === 0 && out.length > 0) finish(Buffer.concat(out))
+        else finish(null)
+      })
+      proc.stdin.on('error', () => {})
+      proc.stdin.end(input)
+    } catch {
+      resolve(null)
+    }
+  })
 }
 
 /** Extract the transcript from an OpenAI-compatible /audio/transcriptions response. */
@@ -120,28 +166,48 @@ export async function POST(req: NextRequest) {
       // 转发多段表单。response_format 只发最通用的 json：
       // 多数 OpenAI 兼容转写上游（含 LiteLLM 的 asr 组）只接受 json/text，
       // 默认带 verbose_json 会被 400 拒绝（bad response_format）。
-      const bytes = new Uint8Array(await file.arrayBuffer())
+      const bytes = Buffer.from(await file.arrayBuffer())
       const fileName = file.name || 'audio.webm'
       const mime = file.type || 'audio/webm'
-      const buildForm = (withFormat: boolean) => {
+      const buildForm = (
+        audio: Uint8Array,
+        name: string,
+        type: string,
+        withFormat: boolean
+      ) => {
         const f = new FormData()
-        f.append('file', new Blob([bytes], { type: mime }), fileName)
+        f.append('file', new Blob([audio as unknown as BlobPart], { type }), name)
         f.append('model', settings.model || 'whisper-1')
+        if (settings.language) f.append('language', settings.language)
         if (withFormat) f.append('response_format', 'json')
         return f
       }
-      const endpoint = `${settings.baseURL.replace(/\/$/, '')}/audio/transcriptions`
-      const send = (withFormat: boolean) =>
+      // 允许直接填完整端点（.../audio/transcriptions），否则自动补全
+      const rawBase = settings.baseURL.replace(/\/$/, '')
+      const endpoint = /\/audio\/transcriptions$/i.test(rawBase)
+        ? rawBase
+        : `${rawBase}/audio/transcriptions`
+      const send = (
+        withFormat: boolean,
+        audio: Uint8Array = bytes,
+        name: string = fileName,
+        type: string = mime
+      ) =>
         fetch(endpoint, {
           method: 'POST',
           headers: { Authorization: `Bearer ${settings.apiKey}` },
-          body: buildForm(withFormat),
+          body: buildForm(audio, name, type, withFormat),
         })
       let res = await send(true)
       if (!res.ok && res.status === 400) {
         const detail = await res.clone().text().catch(() => '')
         // 上游连 response_format=json 都不认（或只接受 text）：去掉该字段重试一次
         if (/response_format/i.test(detail)) res = await send(false)
+        // 上游不认 webm/opus 等格式：转成 mp3 再试一次（ffmpeg 不可用则跳过）
+        else if (/format|codec|unsupported|invalid file|decode/i.test(detail)) {
+          const mp3 = await transcodeToMp3(bytes as unknown as Buffer)
+          if (mp3) res = await send(true, mp3, 'audio.mp3', 'audio/mpeg')
+        }
       }
       if (!res.ok) {
         const detail = await res.text().catch(() => '')
