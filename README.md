@@ -13,8 +13,9 @@
 | 类型检查 | `bunx tsc --noEmit` | 0 error |
 | Lint | `bun run lint` | 0 error / 228 warning（React Compiler 建议规则，原因见 `eslint.config.mjs` 文件头） |
 | 单元测试 | `bun run test` | 110 pass / 0 fail |
-| 接口集成测试 | `bun run test:integration` | 21 pass / 0 fail（临时 SQLite + 真实 standalone 服务） |
+| 接口集成测试 | `bun run test:integration` | 22 pass / 0 fail（临时 SQLite + 真实 standalone 服务） |
 | 生产构建 | `bun run build` | 成功，standalone 可用 `node .next/standalone/server.js` 启动 |
+| 空库首启 | 复制产物到临时目录 + 全新空库 `node server.js` | 自动建表后注册/建卡返回 201（`DB_AUTOINIT=0` 可关闭） |
 
 改了什么、为什么改，逐条写在 [CHANGELOG.md](./CHANGELOG.md)；未完成项也在那里如实列出，不假装做完了。
 

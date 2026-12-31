@@ -3,6 +3,29 @@
 本文件记录每个已发布版本的实际改动。发版说明由 `.github/workflows/release.yml` 按版本号从本文件抽取，
 不再手工另写一份，避免说明与代码脱节。
 
+## v2.20.1
+
+**主题：让发布的产物「解压即可用」。**
+
+### 修复
+
+- **空库启动不再 500**：以前把 standalone 产物解压到一台干净机器上，没有 `prisma db push`，
+  页面能打开但注册/登录/建卡全部 500（`The table main.Account does not exist` 被统一错误出口
+  收敛成「服务暂时不可用」，用户完全看不出该干什么）。现在新增 `src/instrumentation.ts` +
+  `src/lib/db-bootstrap.ts`：服务启动时探一次 `Account` 表，缺失就按 `prisma/schema.sql` 建表。
+  已初始化的库只多一条 `SELECT 1`；需要外部负责迁移时设 `DB_AUTOINIT=0` 关闭。
+- `prisma/schema.sql` 由 `bun run db:schema`（`prisma migrate diff --from-empty --to-schema-datamodel`）
+  从 `schema.prisma` 生成，随构建进入 `.next/standalone/prisma/`，不手写、不漂移。
+- `no-console` 放行 `info`：启动期运维日志（首启建库）用 `info` 更贴切，`log/debug` 仍只给警告。
+
+### 验证
+
+- 把构建产物复制到临时目录，用全新空 SQLite（`DATABASE_URL=file:<tmp>/fresh.db`）直接
+  `node server.js`：日志出现 `[db-bootstrap] 首次启动，按 30 条语句初始化数据库`，
+  `POST /api/auth/register` 返回 201、`POST /api/cards` 返回 201 并带回卡片。
+- 新增 `tests/integration/fresh-db.test.ts`：不跑 `prisma db push`，直接对空库起服务并注册+建卡，锁住自动建表行为。
+- 集成测试 21 → 22 例全绿；单测 110 pass / 0 fail；`tsc --noEmit` 0 error；`eslint` 0 error。
+
 ## v2.20.0
 
 **主题：工程加固。功能面与 v2.19.3 一致，把「能跑」补成「可交付」。**

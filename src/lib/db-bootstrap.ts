@@ -1,0 +1,67 @@
+// 首启建库：让「解压 → node server.js」真的能用。
+//
+// 背景：standalone 产物默认不自带 Prisma CLI，用户若没先跑 `prisma db push`，
+// 所有需要数据库的接口都会 500（页面能开、登录不了），这是最容易劝退人的一种「劣质感」。
+//
+// 做法：服务启动时探一次表在不在；缺失就按 prisma/schema.sql（构建时从 schema.prisma 生成的
+// 同一份 DDL）建表。已经初始化过的库只多一条 SELECT，不会重复改结构。
+// 端口告急时可用 DB_AUTOINIT=0 关掉，恢复「外部负责迁移」的老行为。
+import fs from 'node:fs'
+import path from 'node:path'
+import { db } from '@/lib/db'
+
+let done = false
+
+/** 把 schema.sql 切成可单独执行的语句（去掉注释与空行，按分号切）。 */
+function splitStatements(sql: string): string[] {
+  return sql
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function schemaPath(): string[] {
+  // standalone 里 cwd 就是产物根；源码运行时 cwd 是仓库根
+  return [
+    path.join(process.cwd(), 'prisma', 'schema.sql'),
+    path.join(process.cwd(), '..', 'prisma', 'schema.sql'),
+  ]
+}
+
+export async function ensureDatabaseSchema(): Promise<void> {
+  if (done) return
+  done = true
+  if (process.env.DB_AUTOINIT === '0') return
+
+  try {
+    // 探一张必然存在的表；能查通就说明库已初始化
+    await db.$queryRawUnsafe('SELECT 1 FROM "Account" LIMIT 1')
+    return
+  } catch {
+    // 表不存在（或库文件刚建出来是空的），继续往下建
+  }
+
+  const file = schemaPath().find((p) => fs.existsSync(p))
+  if (!file) {
+    console.warn('[db-bootstrap] 未找到 prisma/schema.sql，跳过自动建库')
+    return
+  }
+
+  const sql = fs.readFileSync(file, 'utf8')
+  const statements = splitStatements(sql)
+  console.info(`[db-bootstrap] 首次启动，按 ${statements.length} 条语句初始化数据库`)
+  for (const stmt of statements) {
+    try {
+      await db.$executeRawUnsafe(stmt)
+    } catch (err) {
+      // 并发启动或多实例时可能已被别的进程建好，只在真正失败时抛出
+      const msg = err instanceof Error ? err.message : String(err)
+      if (/already exists/i.test(msg)) continue
+      throw err
+    }
+  }
+  console.info('[db-bootstrap] 数据库初始化完成')
+}

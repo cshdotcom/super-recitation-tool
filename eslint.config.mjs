@@ -52,7 +52,8 @@ const eslintConfig = [
 
       // ---- 通用 ----
       "prefer-const": "off",
-      "no-console": ["warn", { allow: ["error", "warn"] }],
+      // info 用于启动期运维日志（首启建库等），log/debug 仍按警告提示
+      "no-console": ["warn", { allow: ["error", "warn", "info"] }],
       "no-debugger": "error",
       "no-empty": ["error", { allowEmptyCatch: true }],
       "no-redeclare": "error",
