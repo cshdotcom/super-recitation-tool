@@ -9,7 +9,9 @@ import { chromium } from '@playwright/test'
 
 const BASE = process.env.BASE
 const OUT = process.env.OUT
-const b = await chromium.launch({ executablePath: '/usr/local/bin/chromium' })
+const EXPECTED_VERSION = process.env.EXPECT_VERSION ?? ''
+// 本机用系统 chromium（/usr/local/bin/chromium），CI 用 playwright 自己装的那份
+const b = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {})
 const ctx = await b.newContext({ viewport: { width: 420, height: 900 } })
 const page = await ctx.newPage()
 const log = (...a) => console.log('[verify]', ...a)
@@ -20,6 +22,15 @@ page.on('response', async (r) => {
   if (r.request().method() === 'GET') return
   log('[api]', r.status(), r.request().method(), r.url().replace(/^https?:\/\/[^/]+/, ''), (await r.text().catch(() => '')).slice(0, 160))
 })
+
+// 先确认跑的是要发的那个版本：传错包、缓存没更新、下载到旧资产都会在这里露馅
+if (EXPECTED_VERSION) {
+  const meta = await (await fetch(`${BASE}/api/version`)).json()
+  if (meta.version !== EXPECTED_VERSION) {
+    throw new Error(`产物版本不符：期望 ${EXPECTED_VERSION}，实际 ${meta.version}`)
+  }
+  log('版本核对 OK:', meta.version)
+}
 
 await page.goto(`${BASE}/login`)
 await page.locator('input[placeholder="2-24 个字符"]').waitFor({ timeout: 30000 })

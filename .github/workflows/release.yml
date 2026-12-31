@@ -1,7 +1,13 @@
 name: Release
 
-# 打 tag（v*）即发版：先跑门禁，再打包 standalone 产物挂到 GitHub Release。
-# 发版说明从 CHANGELOG.md 里按版本号抽取，不允许手工编辑一份和代码脱节的说明。
+# 打 tag（v*）即发版：先过前置门禁，再跑全量测试，再打包，最后把发出去的包下载回来实测一遍。
+#
+# 三道新门禁（v2.20.4 之前都没有）：
+# 1. 版本一致性：tag 必须等于 package.json 的版本。旧流程用 package.json 推出 tag 名去创建
+#    release，tag 打错时会「替别的 tag 发版」，而且 workflow_dispatch 的 inputs.tag 根本没被用到。
+# 2. CHANGELOG：本版本必须有条目且不能是一行占位。旧流程缺条目只写一句「见 CHANGELOG.md」就放行。
+# 3. 产物实测：上传后再把 tar.gz 下载回来，sha256 校验、解压、空库起服务、真浏览器走主链路。
+#    旧流程里 sha256sum 只生成不校验，verify-artifact 脚本也从未被任何流水线调用。
 
 on:
   push:
@@ -19,10 +25,58 @@ env:
   NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
+  preflight:
+    name: 发布前置门禁（版本 / tag / CHANGELOG）
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验 tag 与 package.json 版本一致
+        id: meta
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          PKG="$(node -p "require('./package.json').version")"
+          EXPECT="v${PKG}"
+          if [ -n "$DISPATCH_TAG" ]; then
+            REF="$DISPATCH_TAG"
+          else
+            REF="${GITHUB_REF_NAME}"
+          fi
+          if [ "$REF" != "$EXPECT" ]; then
+            echo "::error::tag（$REF）与 package.json 版本（$EXPECT）不一致：先把 package.json 提到该版本再发，或用正确的 tag"
+            exit 1
+          fi
+          echo "version=${PKG}" >> "$GITHUB_OUTPUT"
+          echo "tag=${EXPECT}" >> "$GITHUB_OUTPUT"
+          echo "版本一致：${EXPECT}"
+
+      - name: CHANGELOG 必须有本版本条目
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if ! grep -q "^## v${VERSION}$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md 缺少 \`## v${VERSION}\` 条目——发版说明不允许留空"
+            exit 1
+          fi
+          LINES=$(awk -v v="## v${VERSION}" 'index($0, v)==1 {flag=1; next} /^## v/ {flag=0} flag' CHANGELOG.md | grep -cve '^\s*$')
+          echo "v${VERSION} 条目非空行数：${LINES}"
+          if [ "$LINES" -lt 5 ]; then
+            echo "::error::CHANGELOG v${VERSION} 条目只有 ${LINES} 行，写清楚改了什么再发"
+            exit 1
+          fi
+
   release:
     name: 打包并发布
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      version: ${{ needs.preflight.outputs.version }}
+      tag: ${{ needs.preflight.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,14 +85,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-
-      - name: 解析版本
-        id: meta
-        run: |
-          VERSION="$(node -p "require('./package.json').version")"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "版本：v$VERSION"
 
       - name: 安装依赖
         run: bun install --frozen-lockfile
@@ -51,7 +97,7 @@ jobs:
       - name: 类型检查
         run: bunx tsc --noEmit
 
-      - name: Lint
+      - name: Lint（带 warning 预算）
         run: bun run lint
 
       - name: 单元测试
@@ -71,9 +117,10 @@ jobs:
       - name: 浏览器 E2E
         run: bun run test:e2e
 
-      - name: 打包产物
+      - name: 打包产物并自检 sha256
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          VERSION="${{ steps.meta.outputs.version }}"
           NAME="super-recitation-tool-v${VERSION}"
           mkdir -p "dist/${NAME}"
           cp -r .next/standalone/. "dist/${NAME}/"
@@ -82,27 +129,102 @@ jobs:
           cd dist
           tar -czf "${NAME}.tar.gz" "${NAME}"
           sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256"
+          # 自检：算出来的指纹必须和写进 .sha256 的一致，否则后面上传的就是对不上号的资产
+          sha256sum -c "${NAME}.tar.gz.sha256"
           ls -lh
 
       - name: 抽取本版发版说明
         id: notes
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          VERSION="${{ steps.meta.outputs.version }}"
-          if [ -f CHANGELOG.md ]; then
-            awk -v v="## v${VERSION}" 'index($0, v)==1 {flag=1; next} /^## v/ {flag=0} flag' CHANGELOG.md > release-notes.md
-          fi
-          if [ ! -s release-notes.md ]; then
-            echo "见 CHANGELOG.md 与提交记录。" > release-notes.md
-          fi
+          awk -v v="## v${VERSION}" 'index($0, v)==1 {flag=1; next} /^## v/ {flag=0} flag' CHANGELOG.md > release-notes.md
           echo "抽取到 $(wc -l < release-notes.md) 行说明"
 
       - name: 创建 GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
           gh release view "$TAG" >/dev/null 2>&1 && \
             gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber || \
             gh release create "$TAG" dist/*.tar.gz dist/*.sha256 \
-              --title "v${{ steps.meta.outputs.version }}" \
+              --title "v${VERSION}" \
               --notes-file release-notes.md
+
+  verify-artifact:
+    name: 发布产物实测（下载 → 解压 → 空库起服务 → 真浏览器）
+    needs: [preflight, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 安装浏览器驱动
+        run: |
+          bun install --frozen-lockfile
+          bunx playwright install --with-deps chromium
+
+      - name: 下载刚发布的资产并校验 sha256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p dist && cd dist
+          gh release download "v${VERSION}" --repo "${{ github.repository }}" \
+            --pattern "super-recitation-tool-*"
+          ls -la
+          sha256sum -c *.sha256
+          tar tzf super-recitation-tool-*.tar.gz | head -5
+
+      - name: 解压到干净目录并用不存在的库路径启动
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p run && tar xzf dist/super-recitation-tool-*.tar.gz -C run
+          APP="$(cd run && ls -d */ | head -1)"
+          APP_DIR="${PWD}/run/${APP}"
+          echo "APP_DIR=${APP_DIR}"
+          # 像用户那样 cd 进解压目录再启动（目录里没有 .git，版本会走 package.json 的 2.20.5）
+          cd "$APP_DIR"
+          # 故意把库指到两层都不存在的目录：用户部署最常见的踩法，服务必须自愈
+          DATABASE_URL="file:${APP_DIR}/store/nested/app.db" PORT=3310 HOSTNAME=127.0.0.1 NODE_ENV=production \
+            node server.js > /tmp/artifact.log 2>&1 &
+          echo $! > /tmp/artifact.pid
+          for i in $(seq 1 60); do
+            if curl -sf -m 3 http://127.0.0.1:3310/api/auth/me >/dev/null 2>&1; then
+              echo "服务就绪（${i}s）"; break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3310/api/auth/me >/dev/null || { echo "服务未就绪"; tail -60 /tmp/artifact.log; exit 1; }
+          curl -sf http://127.0.0.1:3310/api/version
+
+      - name: 跑真浏览器主链路
+        env:
+          BASE: http://127.0.0.1:3310
+          OUT: artifact-shots
+          EXPECT_VERSION: v${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p "$OUT"
+          node scripts/verify-artifact.mjs
+
+      - name: 失败时留证据
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-verify-evidence
+          path: |
+            artifact-shots
+            /tmp/artifact.log
+          retention-days: 7
+
+      - name: 清理
+        if: always()
+        run: |
+          kill "$(cat /tmp/artifact.pid)" 2>/dev/null || true

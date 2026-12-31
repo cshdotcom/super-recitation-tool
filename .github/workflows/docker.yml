@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - 'v*'
+  # 镜像级冒烟在 PR 上也跑：Dockerfile / 入口脚本 / 依赖变了的 PR，必须在合并前就知道镜像还能不能起来。
+  # （以前只在 tag 上跑，Dockerfile 被改坏要到发版那一刻才发现。）
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - 'docker-entrypoint.sh'
+      - 'docker-compose.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/docker.yml'
   workflow_dispatch:
 
 permissions:
@@ -82,6 +92,8 @@ jobs:
 
   build-and-push:
     needs: test-image
+    # PR 只做镜像冒烟，不推镜像、不碰 GHCR（fork 来的 PR 也拿不到写权限）
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -120,6 +132,7 @@ jobs:
   # ---------- standalone tarball（可直接下载运行，无需 Docker）----------
   build-standalone:
     needs: test-image
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

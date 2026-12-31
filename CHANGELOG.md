@@ -3,6 +3,40 @@
 本文件记录每个已发布版本的实际改动。发版说明由 `.github/workflows/release.yml` 按版本号从本文件抽取，
 不再手工另写一份，避免说明与代码脱节。
 
+## v2.20.5
+
+**主题：把「门禁」本身当产品做了一遍——旧门禁只拦了一部分，剩下的都是发版踩过的坑。**
+
+v2.20.4 之后我回头逐条查了四个 workflow，发现门禁还漏了六处，全部补齐。
+
+### 补上的门禁
+
+- **版本一致性（发布硬门禁）**：新加 `preflight` job，要求 tag 必须等于 `package.json` 版本。
+  旧流程用 `package.json` 推出的 tag 名去 `gh release create`，tag 打错时会替别的 tag 发版；
+  而且 `workflow_dispatch` 定义的 `inputs.tag` **从来没被引用过**（手动触发必错）。
+- **CHANGELOG 硬门禁**：本版本条目必须存在且非空行数 ≥ 5。旧流程缺条目只写「见 CHANGELOG.md」就放行，
+  发版说明可以整段空白。
+- **发布产物实测（新 job `verify-artifact`）**：发完之后把 tar.gz 从 Release 下载回来 → `sha256sum -c` →
+  解压到干净目录 → 用**两层都不存在的库目录**启动 → 真浏览器走完注册/新建/刷新恢复/保存/阅读，
+  并核对 `/api/version` 就是本版。旧流程只生成 sha256 从不校验，`verify-artifact` 脚本也从没进过流水线。
+- **打包后自检指纹**：`tar` 完立刻 `sha256sum -c`，对不上就不上传。
+- **Lint warning 棘轮**：`eslint . --max-warnings 232`，把现有 232 条冻结住，新增一条即红
+  （以前只有 error 拦人，warning 可以无限加）。
+- **镜像冒烟进 PR**：`docker.yml` 增加 `pull_request`（仅当 Dockerfile / 入口脚本 / 依赖变动），
+  只跑镜像构建+登录冒烟、不推镜像；以前 Dockerfile 改坏要到发版那一刻才知道。
+
+### 新增本地入口
+
+- `bun run verify:all`：类型 → Lint → 单测 → 构建 → 集成 → E2E 一条命令跑完全门禁
+  （原来 `bun run verify` 只含前三项，容易误以为过了全门禁）。
+- `scripts/verify-artifact.mjs` 支持 `CHROMIUM_PATH`（CI 用 Playwright 自带浏览器）与
+  `EXPECT_VERSION`（版本不符直接失败）。
+
+### 验证
+
+- 本地 `bun run lint`（带 232 预算）通过；`bun run test` 110 passed；集成 24 passed；E2E 4 passed。
+- 发布后由 `verify-artifact` job 自动复验（结果见该次 Release 的 workflow 运行记录）。
+
 ## v2.20.4
 
 **主题：拿发布出去的包，用真浏览器点一遍——又揪出三个「看着好了其实没好」的缺陷。**
