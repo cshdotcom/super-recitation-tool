@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -36,9 +37,7 @@ export async function GET(
     })
     return NextResponse.json({ share: share ? serializeShare(share) : null })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/cards/:id/share] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/cards/[id]/share', err)
   }
 }
 
@@ -77,9 +76,7 @@ export async function POST(
     })
     return NextResponse.json({ share: serializeShare(share) })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/cards/:id/share] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/cards/[id]/share', err)
   }
 }
 
@@ -95,8 +92,6 @@ export async function DELETE(
     await db.share.deleteMany({ where: { cardId: id } })
     return NextResponse.json({ ok: true })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[DELETE /api/cards/:id/share] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('DELETE /api/cards/[id]/share', err)
   }
 }

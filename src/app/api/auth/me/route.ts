@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export async function GET() {
   try {
@@ -12,8 +13,6 @@ export async function GET() {
     ])
     return NextResponse.json({ registered: count > 0, account })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/auth/me] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/auth/me', err)
   }
 }

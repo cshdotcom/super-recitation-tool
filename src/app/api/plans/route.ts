@@ -11,6 +11,7 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
 import { nextReviewDate } from '@/lib/card'
 import type { ReviewPlanData } from '@/lib/types'
+import { apiFailure } from '@/lib/api-error'
 
 const DAY_MS = 86_400_000
 
@@ -152,9 +153,7 @@ export async function GET(req: NextRequest) {
     })
     return NextResponse.json({ plans: rows.map(serializePlan) })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/plans] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/plans', err)
   }
 }
 
@@ -180,9 +179,7 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json(serializePlan(row), { status: 201 })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/plans] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/plans', err)
   }
 }
 
@@ -315,9 +312,7 @@ export async function PATCH(req: NextRequest) {
     const row = await db.reviewPlan.update({ where: { id }, data })
     return NextResponse.json(serializePlan(row))
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[PATCH /api/plans] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('PATCH /api/plans', err)
   }
 }
 
@@ -343,8 +338,6 @@ export async function DELETE(req: NextRequest) {
     await db.reviewPlan.delete({ where: { id } })
     return NextResponse.json({ ok: true })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[DELETE /api/plans] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('DELETE /api/plans', err)
   }
 }

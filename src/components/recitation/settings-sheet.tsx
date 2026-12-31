@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import JSZip from 'jszip'
@@ -413,7 +414,7 @@ function AIChatConfigCard({ open }: { open: boolean }) {
     let alive = true
     void (async () => {
       try {
-        const res = await fetch('/api/settings')
+        const res = await safeFetch('/api/settings')
         if (!res.ok) return
         const data = (await res.json()) as Record<string, unknown>
         if (!alive) return
@@ -444,7 +445,7 @@ function AIChatConfigCard({ open }: { open: boolean }) {
   const handleSave = async () => {
     setSaving(true)
     try {
-      const res = await fetch('/api/settings', {
+      const res = await safeFetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -726,7 +727,7 @@ export function SettingsSheet({
         }
         return
       }
-      const res = await fetch('/api/tts', {
+      const res = await safeFetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -797,7 +798,7 @@ export function SettingsSheet({
           const out: Record<string, unknown> = { cardId: c.id }
           for (const mode of ['ask', 'supervise'] as const) {
             try {
-              const r = await fetch(
+              const r = await safeFetch(
                 `/api/chat-log?cardId=${encodeURIComponent(c.id)}&mode=${mode}`,
               )
               if (r.ok) out[mode] = await r.json()
@@ -880,7 +881,7 @@ export function SettingsSheet({
         }
 
         const postJson = async (url: string, body: unknown) => {
-          const r = await fetch(url, {
+          const r = await safeFetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
@@ -905,7 +906,7 @@ export function SettingsSheet({
         if (settingsData && typeof settingsData === 'object') {
           toast.loading('正在导入设置…', { id: tid })
           try {
-            await fetch('/api/settings', {
+            await safeFetch('/api/settings', {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(settingsData),

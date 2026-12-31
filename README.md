@@ -4,6 +4,24 @@
 
 > 界面复刻自主流背书 App：底部抽屉「导入内容」、阅读页挖空圈圈 ⬭、悬浮答案眼睛按钮、九宫格「背书工具」、「更多」四页签设置面板。
 
+## 🧪 工程状态（v2.20.0）
+
+这一版没有加新功能，重点是把「能跑」补成「可交付」。下面每一条都是本地实际跑过的命令与结果，可复现：
+
+| 检查项 | 命令 | 结果 |
+|--------|------|------|
+| 类型检查 | `bunx tsc --noEmit` | 0 error |
+| Lint | `bun run lint` | 0 error / 228 warning（React Compiler 建议规则，原因见 `eslint.config.mjs` 文件头） |
+| 单元测试 | `bun run test` | 110 pass / 0 fail |
+| 接口集成测试 | `bun run test:integration` | 21 pass / 0 fail（临时 SQLite + 真实 standalone 服务） |
+| 生产构建 | `bun run build` | 成功，standalone 可用 `node .next/standalone/server.js` 启动 |
+
+改了什么、为什么改，逐条写在 [CHANGELOG.md](./CHANGELOG.md)；未完成项也在那里如实列出，不假装做完了。
+
+**已知边界**：CI 覆盖类型、Lint、单测、构建与接口层；浏览器交互（iOS/安卓 WebView 的选区、录音、相机、语音合成）
+没有自动化回归，仍需真机手测；5000 行级的编辑器/对话组件尚未拆分。
+
+
 ## ✨ 功能总览
 
 ### 导入内容（四种方式）

@@ -1,3 +1,4 @@
+import { safeFetch } from '@/lib/api'
 // AI 模型 / 音色识别（v2.10.0+）— 设置页「识别模型列表 / 识别音色」按钮后端。
 // POST /api/ai/models
 //   { action: 'list', kind: 'chat'|'tts'|'asr', provider, baseURL?, apiKey?, model? }
@@ -19,6 +20,7 @@ import { getZAI } from '@/lib/zai'
 import { TTS_VOICES } from '@/lib/types'
 import { synthesize } from '@/lib/tts-engine'
 import EDGE_VOICES_JSON from '@/data/edge-voices.json'
+import { apiFailure } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -90,7 +92,7 @@ async function fetchJson(
   try {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT)
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: ctrl.signal,
     })
@@ -105,8 +107,9 @@ async function fetchJson(
       return { ok: false, status: res.status, data: null, error: '返回非 JSON' }
     }
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { ok: false, status: 0, data: null, error: msg }
+    // 网络层异常不外泄原始信息（可能含内部主机名/端口），只保留可读结论
+    console.error('[ai/models] fetch failed:', err)
+    return { ok: false, status: 0, data: null, error: '无法连接模型服务，请检查地址与网络' }
   }
 }
 
@@ -286,7 +289,7 @@ export async function POST(req: NextRequest) {
         const ctrl = new AbortController()
         const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT)
         try {
-          const res = await fetch(endpoint, {
+          const res = await safeFetch(endpoint, {
             method: 'POST',
             headers: { Authorization: `Bearer ${apiKey}` },
             body: form,
@@ -331,7 +334,7 @@ export async function POST(req: NextRequest) {
       const ctrl = new AbortController()
       const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT)
       try {
-        const res = await fetch(url, {
+        const res = await safeFetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -391,8 +394,6 @@ export async function POST(req: NextRequest) {
       source: `${baseURL}/models（共识别 ${all.length} 个，按用途过滤后 ${models.length} 个）`,
     })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/ai/models] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/ai/models', err)
   }
 }

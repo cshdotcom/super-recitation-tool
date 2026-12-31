@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { ChevronLeft, Loader2 } from 'lucide-react'
@@ -111,7 +112,7 @@ export function QuizReportView({ onBack }: QuizReportViewProps) {
     let alive = true
     ;(async () => {
       try {
-        const res = await fetch(
+        const res = await safeFetch(
           `/api/quiz-items?report=1&tzOffset=${new Date().getTimezoneOffset()}`,
         )
         if (!res.ok) throw new Error('加载报告失败')

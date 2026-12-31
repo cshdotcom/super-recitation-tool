@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 分享管理 — 改版（书籍内容 / AI 对话 / 试卷 三类分享统一管理）：
 //   • 顶部分类 Tab：全部 / 书籍内容 / AI 对话 / 试卷（kind 过滤 + 计数）
@@ -187,7 +188,7 @@ export function ShareManagerView({ onBack }: { onBack: () => void }) {
 
   const load = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/shares')
+      const res = await safeFetch('/api/shares')
       const data = await res.json()
       setShares((data?.shares as ShareRow[]) ?? [])
     } catch {
@@ -243,7 +244,7 @@ export function ShareManagerView({ onBack }: { onBack: () => void }) {
   const batchExtend = async () => {
     setBusy(true)
     try {
-      const res = await fetch('/api/shares', {
+      const res = await safeFetch('/api/shares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: Array.from(selected), days: Number(extendDays) }),
@@ -262,7 +263,7 @@ export function ShareManagerView({ onBack }: { onBack: () => void }) {
   const batchDelete = async () => {
     setBusy(true)
     try {
-      const res = await fetch(`/api/shares?ids=${encodeURIComponent(Array.from(selected).join(','))}`, {
+      const res = await safeFetch(`/api/shares?ids=${encodeURIComponent(Array.from(selected).join(','))}`, {
         method: 'DELETE',
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '操作失败')
@@ -282,7 +283,7 @@ export function ShareManagerView({ onBack }: { onBack: () => void }) {
     if (!singleDeleteId) return
     setBusySingle(true)
     try {
-      const res = await fetch(`/api/shares/${encodeURIComponent(singleDeleteId)}`, {
+      const res = await safeFetch(`/api/shares/${encodeURIComponent(singleDeleteId)}`, {
         method: 'DELETE',
       })
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '删除失败')
@@ -313,7 +314,7 @@ export function ShareManagerView({ onBack }: { onBack: () => void }) {
     }
     setBusy(true)
     try {
-      const res = await fetch('/api/shares', {
+      const res = await safeFetch('/api/shares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: [expiryRow.id], days }),

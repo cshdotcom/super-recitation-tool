@@ -6,6 +6,7 @@ import { chatComplete, extractJSON } from '@/lib/ai'
 import { getAIConfig } from '@/lib/settings'
 import { ruleCloze, kwText } from '@/lib/cloze'
 import type { KwEntry } from '@/lib/types'
+import { apiFailure } from '@/lib/api-error'
 
 export async function POST(req: NextRequest) {
   try {
@@ -73,8 +74,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ keywords })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/cloze] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/cloze', err)
   }
 }

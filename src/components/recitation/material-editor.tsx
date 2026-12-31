@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 文字编辑工具 — 全屏材料编辑器（背书吧）
 //
@@ -56,7 +57,6 @@ import {
   PenLine,
   Plus,
   Redo2,
-  Sigma,
   Sparkles,
   Strikethrough,
   Table as TableIcon,
@@ -155,13 +155,6 @@ const LINE_OPTIONS = [
 const FONT_SIZE_PRESETS = [12, 14, 16, 18, 20, 24, 28] as const
 const FONT_SIZE_MIN = 10
 const FONT_SIZE_MAX = 48
-
-const TABLE_TEMPLATE = [
-  '| 表头 1 | 表头 2 | 表头 3 |',
-  '| --- | --- | --- |',
-  '| 单元格 | 单元格 | 单元格 |',
-  '| 单元格 | 单元格 | 单元格 |',
-].join('\n')
 
 type FormatKind = 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'highlight' | 'quote'
 
@@ -285,7 +278,7 @@ function fileToDataUrl(file: File): Promise<string> {
  * 失败返回 null —— 调用方应提示用户重试，绝不把 base64 内嵌进正文（服务端必须存完整可用）。 */
 async function uploadImageRef(dataUrl: string): Promise<string | null> {
   try {
-    const res = await fetch('/api/upload', {
+    const res = await safeFetch('/api/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dataUrl }),
@@ -647,9 +640,9 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
   const svgInputRef = React.useRef<HTMLInputElement | null>(null)
   const avInputRef = React.useRef<HTMLInputElement | null>(null)
   const [imgEdit, setImgEdit] = React.useState<string | null>(null) // 待裁剪图片 dataURL
-  const [imgZoom, setImgZoom] = React.useState(1)
-  const [imgOffset, setImgOffset] = React.useState<CropOffset>({ x: 0, y: 0 })
   const [imgCrop, setImgCrop] = React.useState<CropBox | null>(null)
+  const [, setImgZoom] = React.useState(1)
+  const [, setImgOffset] = React.useState<CropOffset>({ x: 0, y: 0 })
   const imgCropNaturalRef = React.useRef<CropBox | null>(null)
   const [tableOpen, setTableOpen] = React.useState(false)
   const [tableRows, setTableRows] = React.useState(3)
@@ -1023,7 +1016,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     setAiMarking(true)
     const tid = toast.loading('AI 正在标记当前内容…')
     try {
-      const res = await fetch('/api/automark', {
+      const res = await safeFetch('/api/automark', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1170,7 +1163,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     setBlocksBusy(true)
     const tid = toast.loading(`AI 正在生成 ${count} 组问答素材…`)
     try {
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'blocks', content: src, count }),
@@ -1210,7 +1203,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     }
     setAiIdx(index)
     try {
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1262,7 +1255,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     for (const i of idxs) {
       const back = (blocksRef.current[i]?.back ?? '').trim()
       try {
-        const res = await fetch('/api/chat', {
+        const res = await safeFetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1308,7 +1301,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     setChunkLoading(true)
     const tid = toast.loading('AI 正在按语义分割…')
     try {
-      const res = await fetch('/api/chunk', {
+      const res = await safeFetch('/api/chunk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
@@ -1598,7 +1591,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
       for (let i = 0; i < imgs.length; i++) {
         if (imgs.length > 1) toast.loading(`AI 正在识别 ${i + 1}/${imgs.length} 张…`, { id: tid })
         const dataUrl = await compressImage(imgs[i])
-        const res = await fetch('/api/ocr', {
+        const res = await safeFetch('/api/ocr', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ image: dataUrl }),
@@ -1666,7 +1659,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
         const f = files[i]
         toast.loading(`正在上传 ${i + 1}/${files.length}：${f.name.slice(0, 20)}`, { id: tid })
         const dataUrl = await fileToDataUrl(f)
-        const res = await fetch('/api/upload', {
+        const res = await safeFetch('/api/upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ dataUrl }),
@@ -1742,7 +1735,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     setAiFormatLoading(true)
     const tid = toast.loading('AI 正在排版此块…')
     try {
-      const res = await fetch('/api/autoformat', {
+      const res = await safeFetch('/api/autoformat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
@@ -1776,7 +1769,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
         const content = (blocksRef.current[i]?.back || '').trim()
         if (!content) continue
         toast.loading(`AI 排版 ${++done}/${idxs.length}…`, { id: tid })
-        const res = await fetch('/api/autoformat', {
+        const res = await safeFetch('/api/autoformat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content }),
@@ -1810,7 +1803,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     setAiFormatLoading(true)
     const tid = toast.loading('AI 正在排版全文…')
     try {
-      const res = await fetch('/api/autoformat', {
+      const res = await safeFetch('/api/autoformat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: all.slice(0, 8000) }),
@@ -1986,7 +1979,7 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     setImgUrlBusy(true)
     const tid = toast.loading('正在把图片保存到服务器…')
     try {
-      const res = await fetch('/api/upload', {
+      const res = await safeFetch('/api/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),

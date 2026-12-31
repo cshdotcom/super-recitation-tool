@@ -27,7 +27,6 @@ import {
   Plus,
   Table2,
   Trash2,
-  Minus,
 } from 'lucide-react'
 
 import { cn } from '@/lib/utils'

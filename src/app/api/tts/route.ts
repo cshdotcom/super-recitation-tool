@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
 import { synthesize, ttsCacheHash, type TtsProvider } from '@/lib/tts-engine'
+import { apiFailure } from '@/lib/api-error'
 
 const SETTINGS_ID = 'singleton'
 /** 单条缓存体积上限（解 base64 后字节数）— 超大块不入库，防数据库膨胀。 */
@@ -184,8 +185,6 @@ export async function POST(req: NextRequest) {
 
     return audioResponse(audio, mime, 'miss')
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/tts] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/tts', err)
   }
 }

@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
@@ -1100,7 +1101,7 @@ export function MindmapView({
     async (list: StyledMindmapDoc[]) => {
       if (!cardId) return
       try {
-        const res = await fetch(`/api/cards/${cardId}`, {
+        const res = await safeFetch(`/api/cards/${cardId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mindmaps: list }),
@@ -1854,7 +1855,7 @@ export function MindmapView({
   }, [content, unitOptions])
 
   const genMindmap = async (text: string): Promise<RichNode> => {
-    const res = await fetch('/api/mindmap', {
+    const res = await safeFetch('/api/mindmap', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content: text }),

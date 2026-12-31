@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 复习算法可视化调参面板（v2.8.0+）
 // 支持全局默认 / 单卡覆盖两种作用域；算法多选 + 预设模板一键切换 + 滑块输入 +
@@ -105,7 +106,7 @@ export function AlgorithmConfigDialog({
         } catch {
           previewMemory.current = null
         }
-      } catch (e) {
+      } catch {
         toast.error('加载算法配置失败')
       }
     })()
@@ -132,7 +133,7 @@ export function AlgorithmConfigDialog({
               history: [],
             }
           : { s: 3, d: 5, reps: 2, lapses: 0, state: 'review', lastGrade: 'good', lastReviewAt: new Date(Date.now() - 86400000 * 3).toISOString(), step: 0, history: [] }
-        const res = await fetch('/api/algorithms/preview', {
+        const res = await safeFetch('/api/algorithms/preview', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -167,7 +168,7 @@ export function AlgorithmConfigDialog({
         scope === 'global'
           ? { scope: 'global', algorithm, config, enabled }
           : { scope: 'card', cardId, algorithm: followGlobal ? null : algorithm, config: followGlobal ? {} : config, enabled: followGlobal ? [] : enabled }
-      const res = await fetch('/api/algorithms/config', {
+      const res = await safeFetch('/api/algorithms/config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -176,7 +177,7 @@ export function AlgorithmConfigDialog({
       toast.success(scope === 'global' ? '全局默认算法已保存' : '本书算法已保存')
       onSaved?.()
       onOpenChange(false)
-    } catch (e) {
+    } catch {
       toast.error('保存失败')
     } finally {
       setSaving(false)
@@ -187,7 +188,7 @@ export function AlgorithmConfigDialog({
     const name = window.prompt('模板名称', `${ALGORITHM_TYPES.find((a) => a.value === algorithm)?.label} 自定义`)
     if (!name) return
     try {
-      const res = await fetch('/api/algorithms/templates', {
+      const res = await safeFetch('/api/algorithms/templates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, type: algorithm, config, description: '' }),
@@ -675,7 +676,6 @@ function RCurve({ preview }: { preview: CardPreview | null }) {
   const pts = preview.rCurve
   const w = 320
   const h = 120
-  const maxR = 1
   const maxDay = pts.length ? pts[pts.length - 1].days : 60
   const path = pts
     .map((p, i) => `${i === 0 ? 'M' : 'L'} ${(p.days / maxDay) * w} ${h - p.r * h}`)

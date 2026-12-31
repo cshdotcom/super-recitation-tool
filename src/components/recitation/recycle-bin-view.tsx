@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 回收站（recycle bin）：最近删除的卡片，可单张恢复 / 彻底删除，
 // 长按卡片或点头部「选择」进入多选，支持批量恢复 / 批量彻底删除，
@@ -132,7 +133,7 @@ export function RecycleBinView({ onBack }: RecycleBinViewProps) {
   // ---------- data ----------
   const load = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/cards?trash=1')
+      const res = await safeFetch('/api/cards?trash=1')
       const data = (await res.json()) as { cards?: CardData[]; error?: string }
       if (!res.ok) throw new Error(data.error || '加载失败')
       setCards(Array.isArray(data.cards) ? data.cards : [])
@@ -232,7 +233,7 @@ export function RecycleBinView({ onBack }: RecycleBinViewProps) {
     setBusy(card.id)
     const tid = toast.loading('正在恢复…')
     try {
-      const res = await fetch(`/api/cards/${card.id}/restore`, { method: 'POST' })
+      const res = await safeFetch(`/api/cards/${card.id}/restore`, { method: 'POST' })
       const data = (await res.json()) as { error?: string }
       if (!res.ok) throw new Error(data.error || '恢复失败')
       setCards((prev) => (prev ? prev.filter((c) => c.id !== card.id) : prev))
@@ -248,7 +249,7 @@ export function RecycleBinView({ onBack }: RecycleBinViewProps) {
     setBusy(card.id)
     const tid = toast.loading('正在彻底删除…')
     try {
-      const res = await fetch(`/api/cards/${card.id}?hard=1`, { method: 'DELETE' })
+      const res = await safeFetch(`/api/cards/${card.id}?hard=1`, { method: 'DELETE' })
       const data = (await res.json()) as { error?: string }
       if (!res.ok) throw new Error(data.error || '删除失败')
       setCards((prev) => (prev ? prev.filter((c) => c.id !== card.id) : prev))
@@ -264,7 +265,7 @@ export function RecycleBinView({ onBack }: RecycleBinViewProps) {
     setBusy('__all__')
     const tid = toast.loading('正在清空回收站…')
     try {
-      const res = await fetch('/api/cards?trash=1', { method: 'DELETE' })
+      const res = await safeFetch('/api/cards?trash=1', { method: 'DELETE' })
       const data = (await res.json()) as { error?: string }
       if (!res.ok) throw new Error(data.error || '清空失败')
       await load()
@@ -280,7 +281,7 @@ export function RecycleBinView({ onBack }: RecycleBinViewProps) {
     setBusy('__all__')
     const tid = toast.loading('正在恢复…')
     try {
-      const res = await fetch('/api/cards', {
+      const res = await safeFetch('/api/cards', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'restore-all' }),
@@ -312,8 +313,8 @@ export function RecycleBinView({ onBack }: RecycleBinViewProps) {
         ids.map(async (id) => {
           const res =
             kind === 'restore'
-              ? await fetch(`/api/cards/${id}/restore`, { method: 'POST' })
-              : await fetch(`/api/cards/${id}?hard=1`, { method: 'DELETE' })
+              ? await safeFetch(`/api/cards/${id}/restore`, { method: 'POST' })
+              : await safeFetch(`/api/cards/${id}?hard=1`, { method: 'DELETE' })
           if (!res.ok) {
             const data = (await res.json().catch(() => ({}))) as { error?: string }
             throw new Error(data.error || '操作失败')

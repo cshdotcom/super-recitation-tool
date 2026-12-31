@@ -26,13 +26,11 @@ export function clampChunkMax(v: unknown, fallback = TTS_CHUNK_DEFAULT): number 
   return Math.min(TTS_CHUNK_MAX, Math.max(TTS_CHUNK_MIN, Math.round(n)))
 }
 
-const SENT_END = /[。！？；!?;：:]/
-const SOFT_END = /[，、,：:]/
 
 /** 把一个超长片段按句末标点 → 逗号 → 硬切逐级拆开。 */
 function splitOverlong(piece: string, maxLen: number): string[] {
   const out: string[] = []
-  const pushPacked = (parts: string[], joiner = '') => {
+  const _pushPacked = (parts: string[], joiner = '') => {
     let buf = ''
     for (const p of parts) {
       if (!p) continue

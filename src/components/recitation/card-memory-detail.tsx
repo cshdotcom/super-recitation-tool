@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 单卡记忆详情面板：FSRS 记忆状态可视化
 // 包含 参数面板、R 衰减曲线（含未来天数滑块模拟）、4 档预览。
@@ -169,7 +170,7 @@ export function CardMemoryDetail({
     setError(null)
     setData(null)
     try {
-      const res = await fetch('/api/algorithms/preview', {
+      const res = await safeFetch('/api/algorithms/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

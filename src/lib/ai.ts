@@ -1,3 +1,4 @@
+import { safeFetch } from '@/lib/api'
 // LLM abstraction layer.
 // Supports two providers:
 //   1. "zai"    -> z-ai-web-dev-sdk (default)
@@ -115,7 +116,7 @@ export async function chatComplete(
     config.apiKey
   ) {
     const url = `${config.baseURL.replace(/\/$/, '')}/chat/completions`
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

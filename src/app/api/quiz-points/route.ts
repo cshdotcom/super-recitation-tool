@@ -13,6 +13,7 @@ import { getSessionUser } from '@/lib/auth'
 import { chatComplete, extractJSON } from '@/lib/ai'
 import { getAIConfig } from '@/lib/settings'
 import type { ChatMessage } from '@/lib/types'
+import { apiFailure } from '@/lib/api-error'
 
 const MAX_CONTENT = 6000
 const MAX_POINTS = 12
@@ -109,8 +110,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ points })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/quiz-points] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/quiz-points', err)
   }
 }

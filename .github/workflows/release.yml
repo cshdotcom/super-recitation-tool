@@ -1,0 +1,102 @@
+name: Release
+
+# 打 tag（v*）即发版：先跑门禁，再打包 standalone 产物挂到 GitHub Release。
+# 发版说明从 CHANGELOG.md 里按版本号抽取，不允许手工编辑一份和代码脱节的说明。
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（形如 v2.20.0），需已存在'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  release:
+    name: 打包并发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 解析版本
+        id: meta
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "版本：v$VERSION"
+
+      - name: 安装依赖
+        run: bun install --frozen-lockfile
+
+      - name: 生成 Prisma Client
+        run: bunx prisma generate
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+
+      - name: 类型检查
+        run: bunx tsc --noEmit
+
+      - name: Lint
+        run: bun run lint
+
+      - name: 单元测试
+        run: bun run test
+
+      - name: 构建
+        run: bun run build
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+
+      - name: 接口集成测试（真实服务）
+        run: bun run test:integration
+
+      - name: 打包产物
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          NAME="super-recitation-tool-v${VERSION}"
+          mkdir -p "dist/${NAME}"
+          cp -r .next/standalone/. "dist/${NAME}/"
+          cp README.md docker-compose.yml Caddyfile Dockerfile docker-entrypoint.sh "dist/${NAME}/" 2>/dev/null || true
+          echo "${VERSION}" > "dist/${NAME}/VERSION"
+          cd dist
+          tar -czf "${NAME}.tar.gz" "${NAME}"
+          sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256"
+          ls -lh
+
+      - name: 抽取本版发版说明
+        id: notes
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="## v${VERSION}" 'index($0, v)==1 {flag=1; next} /^## v/ {flag=0} flag' CHANGELOG.md > release-notes.md
+          fi
+          if [ ! -s release-notes.md ]; then
+            echo "见 CHANGELOG.md 与提交记录。" > release-notes.md
+          fi
+          echo "抽取到 $(wc -l < release-notes.md) 行说明"
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          gh release view "$TAG" >/dev/null 2>&1 && \
+            gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber || \
+            gh release create "$TAG" dist/*.tar.gz dist/*.sha256 \
+              --title "v${{ steps.meta.outputs.version }}" \
+              --notes-file release-notes.md

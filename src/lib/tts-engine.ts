@@ -1,3 +1,4 @@
+import { safeFetch } from '@/lib/api'
 // tts-engine — 服务端 TTS 合成引擎（v2.10.0+）。
 // 从 /api/tts 抽出的共享合成管线，供三处复用：
 //   • POST /api/tts          朗读（带 TtsCache 缓存命中）
@@ -92,7 +93,7 @@ async function synthesizeCustomChunk(opts: {
   // 允许用户直接填完整端点（如 https://x/v1/audio/speech），不再重复拼接
   const base = opts.baseURL.replace(/\/$/, '')
   const url = /\/audio\/speech$/i.test(base) ? base : `${base}/audio/speech`
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

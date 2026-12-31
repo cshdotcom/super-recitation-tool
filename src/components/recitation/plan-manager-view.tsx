@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { createPortal } from 'react-dom'
@@ -95,7 +96,7 @@ export function PlanManagerView({ onBack }: PlanManagerViewProps) {
 
   const refresh = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/plans')
+      const res = await safeFetch('/api/plans')
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         throw new Error(err.error || '加载失败')
@@ -134,7 +135,7 @@ export function PlanManagerView({ onBack }: PlanManagerViewProps) {
     async (plan: ReviewPlanData) => {
       const tid = toast.loading('正在克隆…')
       try {
-        const res = await fetch('/api/plans', {
+        const res = await safeFetch('/api/plans', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -267,7 +268,7 @@ function ListScreen({
     if (!target) return
     const tid = toast.loading('正在删除…')
     try {
-      const res = await fetch(`/api/plans?id=${encodeURIComponent(target.id)}`, {
+      const res = await safeFetch(`/api/plans?id=${encodeURIComponent(target.id)}`, {
         method: 'DELETE',
       })
       if (!res.ok) {
@@ -673,7 +674,7 @@ function EditScreen({
     setSaving(true)
     const tid = toast.loading('正在保存…')
     try {
-      const res = await fetch('/api/plans', {
+      const res = await safeFetch('/api/plans', {
         method: plan ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
@@ -1035,7 +1036,7 @@ function AssignDialog({ plan, onOpenChange, onAssigned }: AssignDialogProps) {
     setBusy(true)
     const tid = toast.loading(mode === 'assign' ? '正在应用…' : '正在移除…')
     try {
-      const res = await fetch('/api/plans', {
+      const res = await safeFetch('/api/plans', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(

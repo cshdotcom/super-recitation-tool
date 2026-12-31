@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // FollowupPopover — 全局追问弹层。
 // 任何界面选中文本后 dispatch window 事件 `app:followup`
@@ -198,7 +199,7 @@ export function FollowupPopover({ getActiveConversationId }: FollowupPopoverProp
       // 「自我思考」默认值跟随服务端设置（字段就绪前缺省 false）
       void (async () => {
         try {
-          const res = await fetch('/api/settings')
+          const res = await safeFetch('/api/settings')
           if (!res.ok) return
           const data = (await res.json()) as Record<string, unknown>
           setSelfThinking(data?.aiSelfThinking === true)
@@ -316,7 +317,7 @@ export function FollowupPopover({ getActiveConversationId }: FollowupPopoverProp
         const content = `【选中文本】\n${selected}\n\n【来源】${
           detail.cardTitle || SOURCE_LABELS[detail.source] || '阅读内容'
         }\n\n【追问】\n${q}`
-        const msgRes = await fetch(`/api/conversations/${encodeURIComponent(activeId)}/messages`, {
+        const msgRes = await safeFetch(`/api/conversations/${encodeURIComponent(activeId)}/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -347,7 +348,7 @@ export function FollowupPopover({ getActiveConversationId }: FollowupPopoverProp
       }
 
       // ---- 分支三：没有活动对话 → 新建 followup 对话（兜底） ----
-      const convRes = await fetch('/api/conversations', {
+      const convRes = await safeFetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -369,7 +370,7 @@ export function FollowupPopover({ getActiveConversationId }: FollowupPopoverProp
       const content = `【选中文本】\n${selected}\n\n【来源】${
         detail.cardTitle || '阅读内容'
       }\n\n【追问】\n${q}`
-      const msgRes = await fetch(`/api/conversations/${encodeURIComponent(convId)}/messages`, {
+      const msgRes = await safeFetch(`/api/conversations/${encodeURIComponent(convId)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

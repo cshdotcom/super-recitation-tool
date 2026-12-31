@@ -3,6 +3,7 @@
 //                       | { paper, share } | 404 { error } | 410 { error }
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { apiFailure } from '@/lib/api-error'
 
 function parseKeywords(json: string): unknown[] {
   try {
@@ -175,8 +176,6 @@ export async function GET(
       },
     })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/share/:token] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/share/[token]', err)
   }
 }

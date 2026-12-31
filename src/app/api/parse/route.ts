@@ -25,7 +25,7 @@
 // with an explicit class API — it does NOT have the v1 "debug mode" problem,
 // so no deep import of 'pdf-parse/lib/pdf-parse.js' is needed.
 import { NextRequest, NextResponse } from 'next/server'
-import { PDFParse } from 'pdf-parse'
+import type { PDFParse as PDFParseClass } from 'pdf-parse'
 import mammoth from 'mammoth'
 import JSZip from 'jszip'
 import { getSessionUser } from '@/lib/auth'
@@ -814,7 +814,6 @@ async function parsePptx(buffer: Buffer): Promise<string> {
     throw new Error('PPT 解析失败：未找到幻灯片页面，文件可能已损坏或不是有效的 .pptx 文件')
   }
   const pages: string[] = []
-  let imageSaved = 0
   let imageFailed = 0
   for (const slide of slides) {
     const xml = await zip.files[slide.path].async('string')
@@ -847,7 +846,6 @@ async function parsePptx(buffer: Buffer): Promise<string> {
           const imgBuf = await f.async('nodebuffer')
           const url = await saveImageToUpload(imgBuf, ZIP_MEDIA_MIME[extOf(mediaPath)] ?? '')
           if (url) {
-            imageSaved++
             imgLines.push(`![图片](${url})`)
           } else {
             imageFailed++
@@ -1366,10 +1364,14 @@ export async function POST(req: NextRequest) {
         // 结束后恢复原全局，保证 unpdf（6.x）继续正常工作。
         const g = globalThis as { pdfjsWorker?: unknown }
         const savedWorker = g.pdfjsWorker
-        let parser: InstanceType<typeof PDFParse> | null = null
+        let parser: PDFParseClass | null = null
         try {
           // pdfjs-dist worker 模块（求值副作用即设置 globalThis.pdfjsWorker）
           await import('pdfjs-dist/legacy/build/pdf.worker.mjs')
+          // 懒加载：pdf-parse → pdfjs-dist 在模块求值期就会 new DOMMatrix()，
+          // 若在文件顶层静态 import，构建期收集页面数据时（无 canvas 原生绑定的环境）会直接崩。
+          // 放到请求路径里加载，构建只需要类型，不触发运行时求值。
+          const { PDFParse } = await import('pdf-parse')
           parser = new PDFParse({ data: new Uint8Array(buffer) })
           const result = await parser.getText({ pageJoiner: '\n\n' })
           return result?.text || ''

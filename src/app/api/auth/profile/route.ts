@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser, hashPassword, verifyPassword } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -69,8 +70,6 @@ export async function PATCH(req: NextRequest) {
       : session
     return NextResponse.json({ account })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[PATCH /api/auth/profile] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('PATCH /api/auth/profile', err)
   }
 }

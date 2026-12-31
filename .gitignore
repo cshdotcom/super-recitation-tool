@@ -72,8 +72,8 @@ server.log
 # user uploads
 /upload/
 
-# sandbox tests
-/tests/
+# 本地临时沙箱脚本（不要把 tests/integration 这类真测试挡在版本库外）
+/tests/sandbox/
 
 # local sqlite dev database
 prisma/dev.db

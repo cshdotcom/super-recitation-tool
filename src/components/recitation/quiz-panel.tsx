@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
@@ -222,7 +223,7 @@ function extractCardImageUrls(content: string, limit: number): string[] {
 /** fetch 站内图片 URL → 压缩 dataURI；失败返回 null（自动带图链路静默跳过，不阻塞出题）。 */
 async function urlToQuizImage(url: string): Promise<string | null> {
   try {
-    const res = await fetch(url)
+    const res = await safeFetch(url)
     if (!res.ok) return null
     const blob = await res.blob()
     if (!blob.type.startsWith('image/')) return null
@@ -535,7 +536,7 @@ export function QuizPanel({
     let alive = true
     void (async () => {
       try {
-        const res = await fetch('/api/settings')
+        const res = await safeFetch('/api/settings')
         if (!res.ok) return
         const data = (await res.json()) as { quizAutoPaper?: unknown }
         if (alive && typeof data.quizAutoPaper === 'boolean') {
@@ -729,7 +730,7 @@ export function QuizPanel({
     }
     setSavingPaper(true)
     try {
-      const res = await fetch('/api/papers', {
+      const res = await safeFetch('/api/papers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -817,7 +818,7 @@ export function QuizPanel({
           }
         }
       }
-      const res = await fetch('/api/quiz-points', {
+      const res = await safeFetch('/api/quiz-points', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1050,7 +1051,7 @@ export function QuizPanel({
     setGenError(null)
     startStages(GEN_STAGES.length)
     try {
-      const res = await fetch('/api/quiz', {
+      const res = await safeFetch('/api/quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1182,7 +1183,7 @@ export function QuizPanel({
     setAiJudging((prev) => new Set(prev).add(idx))
     const tid = toast.loading('AI 正在批改…')
     try {
-      const res = await fetch('/api/quiz', {
+      const res = await safeFetch('/api/quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

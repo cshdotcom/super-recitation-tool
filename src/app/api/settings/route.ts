@@ -6,6 +6,7 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
 import { getSettings, parseSettings } from '@/lib/settings'
 import { DEFAULT_TOOLS, type ToolToggles } from '@/lib/types'
+import { apiFailure } from '@/lib/api-error'
 
 const ID = 'singleton'
 
@@ -17,9 +18,7 @@ export async function GET() {
     }
     return NextResponse.json(await getSettings())
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/settings] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/settings', err)
   }
 }
 
@@ -214,8 +213,6 @@ export async function PATCH(req: NextRequest) {
     })
     return NextResponse.json(parseSettings(row as never))
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[PATCH /api/settings] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('PATCH /api/settings', err)
   }
 }

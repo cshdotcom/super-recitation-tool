@@ -1,5 +1,10 @@
 name: Build
 
+# 质量门禁：类型 / Lint / 单测 / 构建 / 接口级集成测试。任何一项红都不算通过。
+#
+# 对比 v2.19.3 的旧 CI：只有 tsc + 单测 + build，没有 lint，也没有任何一条接口测试，
+# 所以「lint 在干净安装下直接崩」「60 个 API 路由零集成测试」这两类问题长期没人发现。
+
 on:
   push:
     branches: [main]
@@ -8,49 +13,73 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
 jobs:
-  build:
-    name: Compile (bun + Next.js)
+  static:
+    name: 类型检查 + Lint
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-
-      - name: Install dependencies (frozen lockfile)
+      - name: 安装依赖（冻结锁文件）
         run: bun install --frozen-lockfile
-
-      - name: Generate Prisma Client
+      - name: 生成 Prisma Client
         run: bunx prisma generate
         env:
           DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+      - name: 类型检查
+        run: bunx tsc --noEmit
+      - name: Lint
+        run: bun run lint
 
-      - name: Initialize SQLite schema
+  test:
+    name: 单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bunx prisma generate
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+      - run: bun run test
+
+  build:
+    name: 构建 + 接口集成测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: 安装依赖
+        run: bun install --frozen-lockfile
+      - name: 生成 Prisma Client
+        run: bunx prisma generate
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+      - name: 初始化 SQLite schema
         run: bunx prisma db push --skip-generate
         env:
           DATABASE_URL: file:${{ github.workspace }}/db/custom.db
-
-      - name: Type check (tsc --noEmit)
-        run: bunx tsc --noEmit
-        env:
-          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
-
-      - name: Unit tests (bun test)
-        run: bun test
-        env:
-          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
-
-      - name: Build application
+      - name: 构建（standalone）
         run: bun run build
         env:
           DATABASE_URL: file:${{ github.workspace }}/db/custom.db
-          NEXT_TELEMETRY_DISABLED: '1'
-
-      - name: Upload build artifact
+      - name: 起真实服务跑接口集成测试
+        run: bun run test:integration
+      - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
           name: standalone-build

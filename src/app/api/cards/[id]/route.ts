@@ -9,6 +9,7 @@ import { getSessionUser } from '@/lib/auth'
 import { normalizeStrokeInput, serializeCard } from '@/lib/card'
 import { normKeywordEntries } from '@/lib/cloze'
 import type { Stroke } from '@/lib/types'
+import { apiFailure } from '@/lib/api-error'
 
 export async function GET(
   _req: NextRequest,
@@ -26,9 +27,7 @@ export async function GET(
     }
     return NextResponse.json(serializeCard(card))
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/cards/:id] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/cards/[id]', err)
   }
 }
 
@@ -132,9 +131,7 @@ export async function PATCH(
     })
     return NextResponse.json(serializeCard(updated))
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[PATCH /api/cards/:id] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('PATCH /api/cards/[id]', err)
   }
 }
 
@@ -161,8 +158,6 @@ export async function DELETE(
     }
     return NextResponse.json({ ok: true })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[DELETE /api/cards/:id] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('DELETE /api/cards/[id]', err)
   }
 }

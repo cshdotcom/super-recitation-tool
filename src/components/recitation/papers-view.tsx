@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 试卷夹 — 按书本（Card）独立划分的试卷管理（自带 bottom Sheet，open 由 props 控制）。
 //
@@ -515,7 +516,7 @@ export function PapersView({
     setLoading(true)
     try {
       const url = bookId === 'all' ? '/api/papers' : `/api/papers?cardId=${encodeURIComponent(bookId)}`
-      const res = await fetch(url)
+      const res = await safeFetch(url)
       if (!res.ok) throw new Error('加载试卷失败')
       const data = (await res.json()) as { papers?: PaperData[] }
       setPapers(
@@ -542,7 +543,7 @@ export function PapersView({
   // ---- 试卷分享状态（GET /api/shares 只取 kind='paper'，按源试卷 id 建索引） ----
   const loadShares = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/shares')
+      const res = await safeFetch('/api/shares')
       if (!res.ok) return
       const data = (await res.json()) as {
         shares?: Array<{
@@ -575,7 +576,7 @@ export function PapersView({
     let alive = true
     void (async () => {
       try {
-        const res = await fetch('/api/cards')
+        const res = await safeFetch('/api/cards')
         if (!res.ok) return
         const data = (await res.json()) as { cards?: Array<{ id: string; title: string }> }
         if (alive && Array.isArray(data.cards)) setCardList(data.cards)
@@ -680,7 +681,7 @@ export function PapersView({
     }
     setBusy(true)
     try {
-      const res = await fetch('/api/papers', {
+      const res = await safeFetch('/api/papers', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: renaming.id, title }),
@@ -699,7 +700,7 @@ export function PapersView({
   const deletePaper = async (id: string) => {
     setBusy(true)
     try {
-      const res = await fetch(`/api/papers?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+      const res = await safeFetch(`/api/papers?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
       if (!res.ok) throw new Error('删除失败')
       setPapers((prev) => prev.filter((p) => p.id !== id))
       setSelected((prev) => {
@@ -721,7 +722,7 @@ export function PapersView({
     if (ids.length === 0) return
     setBusy(true)
     try {
-      const res = await fetch(`/api/papers?ids=${encodeURIComponent(ids.join(','))}`, {
+      const res = await safeFetch(`/api/papers?ids=${encodeURIComponent(ids.join(','))}`, {
         method: 'DELETE',
       })
       if (!res.ok) throw new Error('删除失败')
@@ -1255,7 +1256,7 @@ function PaperCard({
     setAiPickBusy(true)
     const tid = toast.loading(`AI 正在挑选最值得练习的 ${count} 道题…`)
     try {
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1720,7 +1721,7 @@ function PaperShareSheet({
     }
     setCreating(true)
     try {
-      const res = await fetch('/api/shares', {
+      const res = await safeFetch('/api/shares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'create', kind: 'paper', paperId: paper.id, days }),
@@ -1749,7 +1750,7 @@ function PaperShareSheet({
     if (!paper || !existing) return
     setDeleting(true)
     try {
-      const res = await fetch(`/api/shares?ids=${encodeURIComponent(existing.id)}`, {
+      const res = await safeFetch(`/api/shares?ids=${encodeURIComponent(existing.id)}`, {
         method: 'DELETE',
       })
       const data = (await res.json().catch(() => ({}))) as { error?: string }

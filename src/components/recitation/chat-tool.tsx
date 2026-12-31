@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // ChatTool — AI督背 (supervise) & AI问问 (ask) chat panel.
 // Features:
@@ -246,7 +247,7 @@ async function persistMessage(
   m: UIMessage,
 ): Promise<string | null> {
   try {
-    const res = await fetch('/api/chat-log', {
+    const res = await safeFetch('/api/chat-log', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -266,12 +267,6 @@ async function persistMessage(
   }
 }
 
-function uid(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-}
 
 /** Lenient parse of an ```ask payload: tolerates surrounding prose,
  *  pretty-printed newlines and trailing commas. Returns null when the
@@ -601,8 +596,6 @@ interface SelectionToolbarProps {
 const SEL_MENU_W = 176
 const SEL_MENU_H = 5 * 40 + 12
 const SEL_MENU_GAP = 56
-const SEL_BAR_H = 46
-const SEL_BAR_GAP = 10
 /** 触屏长按取词延时：短于系统长按（~500ms），抢在系统菜单之前。 */
 const TOUCH_SELECT_MS = 420
 /** 长按消息菜单尺寸（与 long-press-menu 视觉一致）。 */
@@ -610,7 +603,6 @@ const MSG_MENU_W = 176
 const MSG_ROW_H = 42
 const MSG_MENU_PAD = 14
 /** 长按延时：晚于系统选词（~500-700ms），避免长按文字时选区菜单与消息菜单同时弹出。 */
-const LONG_PRESS_MS = 800
 const MOVE_TOLERANCE = 10
 const VIEWPORT_INSET = 8
 
@@ -644,7 +636,7 @@ function SelectionToolbar({
   const [msgMenu, setMsgMenu] = React.useState<MessageMenuState | null>(null)
   const [hlOpen, setHlOpen] = React.useState(false)
   const [mounted, setMounted] = React.useState(false)
-  const [isTouch, setIsTouch] = React.useState(false)
+  const [, setIsTouch] = React.useState(false)
   /** 触屏自研选区开关：触屏 + 内核支持 Highlight API 时接管选择。 */
   const [engineOn, setEngineOn] = React.useState(false)
   const menuRef = React.useRef<HTMLDivElement | null>(null)
@@ -1535,7 +1527,7 @@ export function ChatTool({
   /** 收藏是全局的：跨对话共用一份列表（搜索/分类/排序都在面板里做）。 */
   const loadChatFavs = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/chat-favorites')
+      const res = await safeFetch('/api/chat-favorites')
       const data = (await res.json()) as { favorites?: typeof chatFavs }
       setChatFavs(Array.isArray(data.favorites) ? data.favorites : [])
     } catch {
@@ -1776,7 +1768,7 @@ export function ChatTool({
     }
     void (async () => {
       try {
-        const res = await fetch('/api/settings', {
+        const res = await safeFetch('/api/settings', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1825,7 +1817,7 @@ export function ChatTool({
           if (cached.trim()) return cached
         } else {
           try {
-            const res = await fetch(`/api/cards/${encodeURIComponent(convCardId)}`)
+            const res = await safeFetch(`/api/cards/${encodeURIComponent(convCardId)}`)
             if (res.ok) {
               const card = (await res.json()) as { content?: string }
               const c = typeof card?.content === 'string' ? card.content : ''
@@ -1863,7 +1855,7 @@ export function ChatTool({
           ? { images: m.images }
           : {}),
       }))
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1887,7 +1879,7 @@ export function ChatTool({
   const persistConvMessages = React.useCallback(
     async (cid: string, msgs: UIMessage[]): Promise<void> => {
       try {
-        const res = await fetch(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
+        const res = await safeFetch(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1925,7 +1917,7 @@ export function ChatTool({
       if (meta.isMain) return // 主对话不可改名（服务端也会 400 拒绝）
       if (meta.title && meta.title !== '新对话') return
       try {
-        const res = await fetch(`/api/conversations/${encodeURIComponent(cid)}`, {
+        const res = await safeFetch(`/api/conversations/${encodeURIComponent(cid)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ autoRename: true }),
@@ -1988,7 +1980,7 @@ export function ChatTool({
   const createConversation = React.useCallback(
     async (type?: string) => {
       try {
-        const res = await fetch('/api/conversations', {
+        const res = await safeFetch('/api/conversations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: type || 'chat', cardId: cardId ?? '' }),
@@ -2036,7 +2028,7 @@ export function ChatTool({
     // 用 「承接讲解」前缀让 AI 知道这是要继续讨论之前的讲解内容
     const seedText = `（以下是之前的 AI 讲解，请基于此继续深入讨论）\n\n${explanation}`
     try {
-      const convRes = await fetch('/api/conversations', {
+      const convRes = await safeFetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2053,7 +2045,7 @@ export function ChatTool({
       const conv = convData.conversation
       if (!conv?.id) throw new Error('新建对话失败')
       // 写入首条用户消息（讲解内容作为种子）
-      const msgRes = await fetch(`/api/conversations/${encodeURIComponent(conv.id)}/messages`, {
+      const msgRes = await safeFetch(`/api/conversations/${encodeURIComponent(conv.id)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2088,7 +2080,7 @@ export function ChatTool({
       setConvSearchHits([])
       ;(async () => {
         try {
-          const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`)
+          const res = await safeFetch(`/api/conversations/${encodeURIComponent(convId)}`)
           if (!res.ok) return
           const data = (await res.json()) as {
             conversation?: ConversationSummary
@@ -2155,7 +2147,7 @@ export function ChatTool({
     const key = stateKey
     ;(async () => {
       try {
-        const res = await fetch(
+        const res = await safeFetch(
           `/api/chat-log?cardId=${encodeURIComponent(cardId)}&mode=${mode}`,
         )
         if (!res.ok) return
@@ -2172,7 +2164,7 @@ export function ChatTool({
         if (list.length > 0) seededRef.current = true // 有历史则不再自动打招呼
         // AI 提问卡的已回答状态
         if (key) {
-          const stRes = await fetch(`/api/state?key=${encodeURIComponent(key)}`)
+          const stRes = await safeFetch(`/api/state?key=${encodeURIComponent(key)}`)
           if (stRes.ok) {
             const st = (await stRes.json()) as { values?: Record<string, string | null> }
             const raw = st.values?.[key]
@@ -2270,7 +2262,7 @@ export function ChatTool({
             ? { images: m.images }
             : {}),
         }))
-        const res = await fetch('/api/chat', {
+        const res = await safeFetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode, messages: payload, content }),
@@ -2477,7 +2469,7 @@ export function ChatTool({
       if (existing) {
         setChatFavs((prev) => prev.filter((f) => f.id !== existing.id))
         try {
-          await fetch(`/api/chat-favorites?id=${encodeURIComponent(existing.id)}`, { method: 'DELETE' })
+          await safeFetch(`/api/chat-favorites?id=${encodeURIComponent(existing.id)}`, { method: 'DELETE' })
           toast.success('已取消收藏')
         } catch {
           void loadChatFavs()
@@ -2495,7 +2487,7 @@ export function ChatTool({
         category: '默认',
       }
       try {
-        const res = await fetch('/api/chat-favorites', {
+        const res = await safeFetch('/api/chat-favorites', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
@@ -2551,7 +2543,7 @@ export function ChatTool({
     try {
       for (let i = 0; i < ids.length; i += 50) {
         const chunk = ids.slice(i, i + 50)
-        const res = await fetch(`/api/chat-favorites?ids=${chunk.map(encodeURIComponent).join(',')}`, {
+        const res = await safeFetch(`/api/chat-favorites?ids=${chunk.map(encodeURIComponent).join(',')}`, {
           method: 'DELETE',
         })
         if (!res.ok) throw new Error('取消收藏失败')
@@ -2573,7 +2565,7 @@ export function ChatTool({
     const cat = category.trim() || '默认'
     setChatFavs((prev) => prev.map((f) => (ids.includes(f.id) ? { ...f, category: cat } : f)))
     try {
-      const res = await fetch('/api/chat-favorites', {
+      const res = await safeFetch('/api/chat-favorites', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids, category: cat }),
@@ -2641,7 +2633,7 @@ export function ChatTool({
     }
     const seed = `（以下是我收藏的对话内容，分类：${f.category || '默认'}${f.conversationTitle ? `，原对话：${f.conversationTitle}` : ''}。请基于它继续讲解并回答我的问题）\n\n${body}`
     try {
-      const convRes = await fetch('/api/conversations', {
+      const convRes = await safeFetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'chat', cardId: cardId ?? '', title: `收藏提问 · ${(f.conversationTitle || '对话').slice(0, 10)}` }),
@@ -2650,7 +2642,7 @@ export function ChatTool({
       const convData = (await convRes.json()) as { conversation?: ConversationSummary }
       const conv = convData.conversation
       if (!conv?.id) throw new Error('新建对话失败')
-      const msgRes = await fetch(`/api/conversations/${encodeURIComponent(conv.id)}/messages`, {
+      const msgRes = await safeFetch(`/api/conversations/${encodeURIComponent(conv.id)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: [{ role: 'user', content: seed }] }),
@@ -2792,7 +2784,7 @@ export function ChatTool({
       const cid = convIdRef.current
       if (cid && msg.sid) {
         try {
-          const res = await fetch(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
+          const res = await safeFetch(`/api/conversations/${encodeURIComponent(cid)}/messages`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: msg.sid, content: next }),
@@ -3079,7 +3071,7 @@ export function ChatTool({
     }
     setConvSearching(true)
     try {
-      const res = await fetch(
+      const res = await safeFetch(
         `/api/conversations?q=${encodeURIComponent(q)}&conversationId=${encodeURIComponent(cid)}${convSearchExcludeCode ? '&excludeCode=1' : ''}`,
       )
       if (!res.ok) return
@@ -3115,7 +3107,7 @@ export function ChatTool({
     if (!cid || !title) return
     setRenaming(true)
     try {
-      const res = await fetch(`/api/conversations/${encodeURIComponent(cid)}`, {
+      const res = await safeFetch(`/api/conversations/${encodeURIComponent(cid)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title }),

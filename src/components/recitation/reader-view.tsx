@@ -1,11 +1,11 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
   ArrowLeft,
   Baseline,
   Brush,
-  Check,
   ChevronDown,
   ChevronUp,
   Columns2,
@@ -212,7 +212,6 @@ export function ReaderView({
   onChangeSettings,
   onBack,
   onEditContent,
-  onOpenMaterialEditor,
   onOpenOverview,
   onOpenPlanEditor,
   onOpenReviewPlans,
@@ -493,7 +492,7 @@ export function ReaderView({
     async (action: ReviewAction) => {
       const label = REVIEW_ACTIONS.find((a) => a.value === action)?.label ?? action
       try {
-        const res = await fetch('/api/review', {
+        const res = await safeFetch('/api/review', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -524,7 +523,7 @@ export function ReaderView({
     }
     const tid = toast.loading('AI 正在分析关键点…')
     try {
-      const res = await fetch('/api/cloze', {
+      const res = await safeFetch('/api/cloze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: card.content }),
@@ -573,7 +572,7 @@ export function ReaderView({
     if (!chunks) {
       setChunksLoading(true)
       try {
-        const res = await fetch('/api/chunk', {
+        const res = await safeFetch('/api/chunk', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content: card.content }),
@@ -679,7 +678,7 @@ export function ReaderView({
     if (!card.content.trim()) return
     setAiTitleLoading(true)
     try {
-      const res = await fetch('/api/title', {
+      const res = await safeFetch('/api/title', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: card.content }),
@@ -717,7 +716,7 @@ export function ReaderView({
     }
     setChunkTitlesLoading(true)
     try {
-      const res = await fetch('/api/title', {
+      const res = await safeFetch('/api/title', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chunks: list }),
@@ -749,7 +748,7 @@ export function ReaderView({
       }
       setGeneratingChunk(index)
       try {
-        const res = await fetch('/api/title', {
+        const res = await safeFetch('/api/title', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ chunks: [text] }),
@@ -1108,7 +1107,7 @@ export function ReaderView({
                     ? pages
                     : null
               }
-              onPageChange={(p, total) => setPage(p)}
+              onPageChange={(p, _total) => setPage(p)}
               revealed={revealed}
               onReveal={handleReveal}
               onToggleKeyword={handleToggleKeyword}

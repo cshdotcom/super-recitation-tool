@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
@@ -315,7 +316,7 @@ export function MoreSheet({
 
   const handleExportJson = async () => {
     try {
-      const res = await fetch('/api/cards')
+      const res = await safeFetch('/api/cards')
       if (!res.ok) throw new Error('获取数据失败')
       const data = await res.json()
       downloadBlob(

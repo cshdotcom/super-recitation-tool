@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // MediaEditDialog — 富媒体二次编辑弹窗：可视化 ⇄ 源码 双模式 + 容错 + AI。
 //   table   → 表格网格编辑器（增删行列、单元格编辑）
@@ -140,20 +141,9 @@ import {
   CellSel,
   DEFAULT_SPAN,
   cellKey,
-  uniformSpans,
-  defaultAligns,
-  parseAlignFromSeparator,
-  escapeHtmlCell,
-  escapeMdCell,
-  mdInlineToHtml,
-  parseMarkdownTable,
-  parseHtmlTable,
   parseRichTable,
   hasComplexSpans,
-  serializeRichAsMarkdown,
-  serializeRichAsHtml,
   serializeRichTable,
-  parseCellKey,
   expandSel,
   selRect,
   isNumericCol,
@@ -876,7 +866,6 @@ function TableGridEditor({
           </thead>
           <tbody>
             {displayRows.map((rIdx, displayIdx) => {
-              const row = grid.rows[rIdx]
               const spanRow = grid.spans[rIdx] ?? []
               return (
                 <tr key={rIdx} className="group">
@@ -4858,7 +4847,7 @@ export function MediaEditDialog({
     if (fix?.loading) return
     setFix({ loading: true, code: null, source: 'fix' })
     try {
-      const res = await fetch('/api/media-ai', {
+      const res = await safeFetch('/api/media-ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

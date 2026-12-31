@@ -14,6 +14,7 @@ import JSZip from 'jszip'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
 import { mergeAudios, synthesize, ttsCacheHash, type TtsProvider } from '@/lib/tts-engine'
+import { apiFailure } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -301,8 +302,6 @@ export async function POST(req: NextRequest) {
       },
     })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/tts/export] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/tts/export', err)
   }
 }

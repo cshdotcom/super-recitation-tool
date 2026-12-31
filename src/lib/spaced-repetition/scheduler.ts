@@ -46,7 +46,7 @@ export function orderQueue(
   return arr
 }
 
-function dueCmp(a: DueCardMeta, b: DueCardMeta, now: Date): number {
+function dueCmp(a: DueCardMeta, b: DueCardMeta, _now: Date): number {
   const an = a.nextReviewAt
   const bn = b.nextReviewAt
   if (!an && bn) return -1

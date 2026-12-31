@@ -2,6 +2,7 @@
 // 内容按 id 不可变 → 长缓存；找不到返回 404 JSON。
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { apiFailure } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 
@@ -25,8 +26,6 @@ export async function GET(
       },
     })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/upload/:id] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/upload/[id]', err)
   }
 }

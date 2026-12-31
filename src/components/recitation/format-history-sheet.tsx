@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // FormatHistorySheet — AI 排版历史（v2.10.0+）：完整时间轴 + 搜索 + 详情 diff + 回退。
 // 数据：GET /api/format-history?cardId=&q=（列表）→ /api/format-history/:id（详情）
@@ -144,7 +145,7 @@ export function FormatHistorySheet({
   const [loading, setLoading] = React.useState(false)
   const [query, setQuery] = React.useState('')
   const [detail, setDetail] = React.useState<DetailItem | null>(null)
-  const [detailLoading, setDetailLoading] = React.useState(false)
+  const [, setDetailLoading] = React.useState(false)
   const [revertTarget, setRevertTarget] = React.useState<HistoryItem | null>(null)
   const [reverting, setReverting] = React.useState(false)
   /** 排序 / 来源 / 时间范围筛选（历史记录多时用）。 */
@@ -156,7 +157,7 @@ export function FormatHistorySheet({
     async (q: string) => {
       setLoading(true)
       try {
-        const res = await fetch(
+        const res = await safeFetch(
           `/api/format-history?cardId=${encodeURIComponent(cardId)}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
         )
         const data = (await res.json().catch(() => ({}))) as { items?: HistoryItem[] }
@@ -184,7 +185,7 @@ export function FormatHistorySheet({
   const openDetail = async (id: string) => {
     setDetailLoading(true)
     try {
-      const res = await fetch(`/api/format-history/${encodeURIComponent(id)}`)
+      const res = await safeFetch(`/api/format-history/${encodeURIComponent(id)}`)
       const data = (await res.json().catch(() => ({}))) as { item?: DetailItem }
       if (data.item) setDetail(data.item)
       else toast.error('详情加载失败')
@@ -198,7 +199,7 @@ export function FormatHistorySheet({
     setReverting(true)
     const tid = toast.loading('正在回退…')
     try {
-      const res = await fetch(
+      const res = await safeFetch(
         `/api/format-history/${encodeURIComponent(revertTarget.id)}/revert`,
         { method: 'POST' },
       )
@@ -220,7 +221,7 @@ export function FormatHistorySheet({
 
   const deleteItem = async (id: string) => {
     try {
-      const res = await fetch(`/api/format-history/${encodeURIComponent(id)}`, {
+      const res = await safeFetch(`/api/format-history/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       })
       if (!res.ok) throw new Error('删除失败')

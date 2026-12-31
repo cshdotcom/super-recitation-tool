@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
@@ -180,7 +181,7 @@ export function AlgorithmStatsView({ onBack, onOpenCard }: AlgorithmStatsViewPro
     setError(null)
     try {
       const tzOffset = new Date().getTimezoneOffset()
-      const res = await fetch(
+      const res = await safeFetch(
         `/api/algorithms/stats?tzOffset=${tzOffset}`,
         { cache: 'no-store' },
       )

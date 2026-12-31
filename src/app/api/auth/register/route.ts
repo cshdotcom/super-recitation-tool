@@ -2,7 +2,8 @@
 // POST /api/auth/register  { username, password, avatar? } -> 201 { account }
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { createSession, hashPassword, sessionCookie } from '@/lib/auth'
+import { createSession, hashPassword, isSecureRequest, sessionCookie } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 function avatarError(avatar: unknown): boolean {
   // Provided avatar must be a small data-URI image; ''/absent means none.
@@ -54,11 +55,9 @@ export async function POST(req: NextRequest) {
       { account: { id: account.id, username: account.username, avatar: account.avatar } },
       { status: 201 }
     )
-    res.headers.append('Set-Cookie', sessionCookie(token))
+    res.headers.append('Set-Cookie', sessionCookie(token, isSecureRequest(req.headers)))
     return res
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/auth/register] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/auth/register', err)
   }
 }

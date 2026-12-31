@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 待播放列表（全局朗读队列）—— Sheet 底部抽屉：
 // 搜索（书名/片段名/正文内容）/ 排序（手动·添加时间·书名拼音）/ 筛选（按书本分组）
@@ -199,7 +200,7 @@ export function PlaylistSheet({
     ;[next[idx], next[to]] = [next[to], next[idx]]
     setItems(next)
     try {
-      await fetch('/api/playlist', {
+      await safeFetch('/api/playlist', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: next.map((x) => x.id) }),
@@ -232,7 +233,7 @@ export function PlaylistSheet({
     setBatchMode(false)
     setSelected(new Set())
     try {
-      const res = await fetch('/api/playlist?all=1', { method: 'DELETE' })
+      const res = await safeFetch('/api/playlist?all=1', { method: 'DELETE' })
       toast[res.ok ? 'success' : 'error'](res.ok ? '已清空待播放列表' : '清空失败，请重试')
     } catch {
       toast.error('清空失败，请重试')

@@ -55,7 +55,6 @@ export function stripMarkup(content: string): string {
 //   - 单句过长（>60 字，无标点的长段落）先按 ，、：, 续切，仍超长才按长度硬切，
 //     避免 TTS / 耳返 把整段当一句念
 const SENT_END = /[。！？；!?;]/
-const SOFT_END = /[，、,：:]/
 const MAX_SENT_LEN = 60
 
 function splitLongPiece(piece: string, out: string[]) {

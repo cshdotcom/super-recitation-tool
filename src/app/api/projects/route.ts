@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export async function GET() {
   try {
@@ -13,9 +14,7 @@ export async function GET() {
     const projects = await db.project.findMany({ orderBy: { ord: 'asc' } })
     return NextResponse.json({ projects })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/projects] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/projects', err)
   }
 }
 
@@ -33,9 +32,7 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json(project, { status: 201 })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/projects] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/projects', err)
   }
 }
 
@@ -56,8 +53,6 @@ export async function PATCH(req: NextRequest) {
     }
     return NextResponse.json({ error: '未知操作' }, { status: 400 })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[PATCH /api/projects] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('PATCH /api/projects', err)
   }
 }

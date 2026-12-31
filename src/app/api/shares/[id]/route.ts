@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export async function DELETE(
   _req: NextRequest,
@@ -19,8 +20,6 @@ export async function DELETE(
     }
     return NextResponse.json({ ok: true, deleted: res.count })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[DELETE /api/shares/:id] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('DELETE /api/shares/[id]', err)
   }
 }

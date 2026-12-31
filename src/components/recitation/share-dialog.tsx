@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 分享背书卡 — 完整版:
 //   • 有效期选择 (无限 / 1天 / 7天 / 30天 / 自定义天数)
@@ -134,7 +135,7 @@ export function ShareDialog({
 
     setCreating(true)
     try {
-      const res = await fetch(`/api/cards/${encodeURIComponent(card.id)}/share`, {
+      const res = await safeFetch(`/api/cards/${encodeURIComponent(card.id)}/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ expiresInDays: days }),
@@ -155,7 +156,7 @@ export function ShareDialog({
     if (!share) return
     setDeleting(true)
     try {
-      const res = await fetch(`/api/cards/${encodeURIComponent(card.id)}/share`, {
+      const res = await safeFetch(`/api/cards/${encodeURIComponent(card.id)}/share`, {
         method: 'DELETE',
       })
       const data = await res.json().catch(() => ({}))

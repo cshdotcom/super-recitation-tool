@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 
@@ -108,9 +109,7 @@ export async function GET(req: NextRequest) {
       groups: [...groupMap.values()].sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt)),
     })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/tts-cache] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/tts-cache', err)
   }
 }
 
@@ -143,8 +142,6 @@ export async function DELETE(req: NextRequest) {
       { status: 400 },
     )
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[DELETE /api/tts-cache] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('DELETE /api/tts-cache', err)
   }
 }

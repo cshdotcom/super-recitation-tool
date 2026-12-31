@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // client-tts — 前端统一朗读入口：一律按「设置里选定的默认朗读服务商」合成，
 // 只有用户明确选择 browser 时才用 Web Speech；服务端失败不再偷偷换浏览器
@@ -35,7 +36,7 @@ export async function getTtsDefaults(force = false): Promise<TtsDefaults> {
     label: providerLabel('zai'),
   }
   try {
-    const res = await fetch('/api/settings', { cache: 'no-store' })
+    const res = await safeFetch('/api/settings', { cache: 'no-store' })
     if (!res.ok) return fallback
     const s = (await res.json()) as {
       ttsProvider?: string
@@ -83,7 +84,7 @@ export async function synthesizeWithDefaults(
 ): Promise<{ blob: Blob | null; defaults: TtsDefaults }> {
   const defaults = await getTtsDefaults()
   if (defaults.provider === 'browser') return { blob: null, defaults }
-  const res = await fetch('/api/tts', {
+  const res = await safeFetch('/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

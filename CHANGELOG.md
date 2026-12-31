@@ -1,0 +1,76 @@
+# CHANGELOG
+
+本文件记录每个已发布版本的实际改动。发版说明由 `.github/workflows/release.yml` 按版本号从本文件抽取，
+不再手工另写一份，避免说明与代码脱节。
+
+## v2.20.0
+
+**主题：工程加固。功能面与 v2.19.3 一致，把「能跑」补成「可交付」。**
+
+### 安全
+
+- 统一服务端错误出口 `src/lib/api-error.ts`：预期内的业务错误抛 `ApiError`（带 `code` 与中文文案），
+  预期外的异常只在服务端 `console.error` 落日志，对外固定返回「服务暂时不可用，请稍后重试」+ `INTERNAL`。
+  此前 56 处 `catch` 会把 Prisma 报错、绝对路径、上游返回原样吐给浏览器（实测曾把
+  ``The table `main.Account` does not exist`` 直接显示给客户端）。
+- 会话 Cookie 支持 `Secure`：`src/lib/auth.ts` 新增 `isSecureRequest()`，按 `x-forwarded-proto` 判定，
+  也可用 `COOKIE_SECURE=1/0` 强制。反代终止 TLS 的部署不再下发明文可用的会话 Cookie。
+- 模型服务的内部地址不再外泄：`/api/ai/models` 探测失败只回「无法连接模型服务，请检查地址与网络」。
+
+### 构建可复现
+
+- `@napi-rs/canvas` 补进 `package.json`（此前只在锁文件里以 musl 平台解析）。glibc 环境 `next build`
+  不再崩在 `DOMMatrix is not defined`。
+- `pdf-parse` 改为请求内动态导入（`import type` + `await import()`），构建期不再触发 pdfjs 的 DOM 依赖求值。
+- `next` / `eslint-config-next` 升级到 `^16.5.3`：16.1.3 的 `eslint-config-next` 会去 require
+  `next/dist/compiled/babel/eslint-parser`，该路径已不存在，导致干净安装下 `bun run lint` 直接崩。
+  旧 CI 没有 lint 步骤，所以这个问题一直没暴露。
+- 删除零引用依赖 `zod`、`next-auth`。
+- `npm start` 改为 `node .next/standalone/server.js`（原脚本用 bun 跑 standalone，会整站 500）。
+
+### 测试
+
+- 新增接口级集成测试 `tests/integration/api.test.ts`（21 例）：在临时 SQLite 上 `prisma db push`，
+  用 **node** 起真实 standalone 服务，覆盖版本探测、`/login` 页面可服务、未登录一律 401、
+  注册 → 会话 Cookie 属性（HttpOnly / SameSite / https 下带 Secure）→ 重复注册 403 → 错误口令 401、
+  建卡（201）→ 列表读回 → 挖空 → 到期队列限额 → FSRS 评分（含非法评分 400）→ 删除进回收站 → 恢复、
+  设置读改写（含非法值回落）、KV 状态 PUT/GET/DELETE、错误体卫生（不含 `prisma` / 堆栈 / 绝对路径）、
+  未知路由 404、分享创建与公开读取、16MB 上传被拒且文案可读。
+- 新增 `src/lib/__tests__/api-error.test.ts`：锁定「业务错误原样透出、意外错误绝不外泄」的边界。
+- 单测从 105 例增至 110 例。`bun run test` 只跑单测，`bun run test:integration` 跑接口测试，
+  `bun run test:all` 全跑。
+
+### 代码质量
+
+- `eslint.config.mjs` 重写：原来把一个批次真规则整体 `off`（`no-explicit-any`、`no-unused-vars`、
+  `exhaustive-deps`、`no-redeclare`、`no-unreachable` …），等于 lint 剧场。现在
+  `no-explicit-any` / `no-unused-vars` / `no-debugger` / `no-redeclare` / `no-unreachable` 等升为 error；
+  React Compiler 的建议规则（`set-state-in-effect` 等）保持 warn 并在文件头写明原因——需要逐组件改
+  数据流并做 UI 回归，不用 `eslint-disable` 掩盖。同时打开 `reportUnusedDisableDirectives = error`。
+- 清掉 51 处未使用变量/导入/死函数，修 `react-hooks/use-memo` 依赖、把 `window.location.href` 跳转
+  改为 `router.push`。
+- 新增客户端请求层 `src/lib/api.ts`：`apiFetch`（非 2xx 抛带 code 的 `ApiFetchError`、非 JSON 不当异常抛给
+  调用方）、`apiSafe`（失败回落默认值）、`apiJson`、`safeFetch`（保语义的 fetch 薄封装，只把断网收敛成中文错误）。
+  `src/lib/server-state.ts` 全部改走该层；53 个客户端文件里的 `await fetch(` 换成 `await safeFetch(`，
+  断网时不再把 `TypeError: Failed to fetch` 抛给用户。
+
+### 发布工程
+
+- CI 拆成三道门禁：静态（tsc + lint）、单测、构建 + 接口集成测试；构建产物照旧上传。
+- 新增 `.github/workflows/release.yml`：打 `v*` tag 自动跑全部门禁 → 打包 standalone tarball 与
+  `.sha256` → 从本文件抽取发版说明 → 创建/更新 GitHub Release。
+- 本文件。
+
+### 已知未完成（如实列出，不当作已完成）
+
+- 巨型组件尚未拆分：`media-edit-dialog.tsx`（约 5255 行）、`chat-tool.tsx`（约 4561 行）、
+  `mindmap-view.tsx`（约 4403 行）、`media-svg-editor.tsx`（约 3819 行）、`material-editor.tsx`（约 3569 行）。
+  拆分需要 UI 回归手段，当前无 E2E，强拆的风险高于收益，留到引入 Playwright 之后。
+- `set-state-in-effect` 等 228 条 React Compiler 警告仍是 warn，未清零。
+- 浏览器端真机回归（iOS Safari / 安卓 WebView 的选区、录音、相机、TTS 播放）未在本轮验证——
+  CI 只覆盖服务端与构建，客户端交互没有自动化。
+- Docker 镜像构建未在本轮本地验证（仓库已有 `docker.yml` 在 tag 时构建并做登录冒烟）。
+
+## v2.19.3
+
+基线版本，见 git tag `v2.19.3` 与对应 Release。

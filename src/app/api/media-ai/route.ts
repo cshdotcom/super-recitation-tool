@@ -10,6 +10,7 @@
 // 返回: { code } — 已剥掉 markdown 围栏的纯代码（html 额外剥离 script/on* 事件 / js:）。
 // 超时 60s；session 鉴权（getSessionUser）。
 import { NextRequest, NextResponse } from 'next/server'
+import { apiFailure } from '@/lib/api-error'
 import { getSessionUser } from '@/lib/auth'
 import { getAIConfig } from '@/lib/settings'
 import { mediaCodegen, type MediaCodegenKind } from '@/lib/ai'
@@ -97,8 +98,6 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ code })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/media-ai] failed:', err)
-    return NextResponse.json({ error: msg.slice(0, 300) }, { status: 500 })
+    return apiFailure('api/media-ai', err)
   }
 }

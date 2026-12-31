@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { BookOpenText, ImagePlus, Info, Loader2, LockKeyhole } from 'lucide-react'
@@ -89,7 +90,7 @@ export function LoginView({ registered, onAuthed, detectionFailed }: LoginViewPr
 
     setSubmitting(true)
     try {
-      const res = await fetch('/api/auth/register', {
+      const res = await safeFetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: name, password, avatar: avatar || undefined }),
@@ -113,7 +114,7 @@ export function LoginView({ registered, onAuthed, detectionFailed }: LoginViewPr
 
     setSubmitting(true)
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await safeFetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: name, password }),

@@ -48,11 +48,6 @@ const BRUSH_SAMPLE_STEP = 4
 /** 手柄拖到视口上下边缘多少 px 内时自动滚动页面 */
 const HANDLE_AUTOSCROLL_EDGE = 88
 
-interface CharToken {
-  text: string
-  isChar: boolean // 字 token (toggleable) vs separator
-}
-
 // ---------------------------------------------------------------------------
 // 轻量富文本内联解析：加粗/斜体/删除线/行内代码/荧光笔/字色/下划线/字号/行内公式。
 // plain = 去掉标记后的纯文本（挖空关键词与位置都基于 plain 计算）。
@@ -211,7 +206,7 @@ function buildBlocks(content: string): { blocks: Block[]; plain: string } {
 
   let i = 0
   while (i < rawLines.length) {
-    const { text, start } = rawLines[i]
+    const { text } = rawLines[i]
     const trimmed = text.trim()
 
     // 空行：跳过（占一个换行，不影响 plain 对齐——空行不产生 plain）

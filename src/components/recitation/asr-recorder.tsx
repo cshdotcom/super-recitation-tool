@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { Mic, Square, Loader2, RotateCcw, CheckCircle2, XCircle, Star } from 'lucide-react'
@@ -329,7 +330,7 @@ export function AsrRecorder({
       const fd = new FormData()
       fd.append('file', blob, 'rec.webm')
       fd.append('provider', provider) // 'zai' | 'custom'
-      const res = await fetch('/api/asr', { method: 'POST', body: fd })
+      const res = await safeFetch('/api/asr', { method: 'POST', body: fd })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         throw new Error(err.error || '识别失败')
@@ -675,7 +676,7 @@ export function AsrRecorder({
               onClick={() => {
                 if (history.length === 0) return
                 void (async () => {
-                  const ok = await fetch(
+                  const ok = await safeFetch(
                     `/api/recite-log?cardId=${encodeURIComponent(cardId)}`,
                     { method: 'DELETE' },
                   ).catch(() => null)

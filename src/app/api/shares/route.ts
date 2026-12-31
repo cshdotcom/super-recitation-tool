@@ -23,6 +23,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 /** 分享快照对话的 type（与 conversations/route.ts 的排除过滤保持一致）。 */
 const SHARED_SNAPSHOT_TYPE = 'shared'
@@ -138,9 +139,7 @@ export async function GET() {
       })),
     })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/shares] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/shares', err)
   }
 }
 
@@ -483,9 +482,7 @@ export async function POST(req: NextRequest) {
     const res = await db.share.updateMany({ where: { id: { in: ids } }, data: { expiresAt } })
     return NextResponse.json({ updated: res.count })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/shares] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/shares', err)
   }
 }
 
@@ -544,8 +541,6 @@ export async function DELETE(req: NextRequest) {
     }
     return NextResponse.json({ deleted: res.count })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[DELETE /api/shares] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('DELETE /api/shares', err)
   }
 }

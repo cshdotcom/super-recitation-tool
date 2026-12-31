@@ -1,3 +1,4 @@
+import { safeFetch } from '@/lib/api'
 // 全局播放状态中心（pub/sub 内存 store + /api/state 云端同步）。
 // —— 由 MiniPlayerFab（根部挂载）负责轮询/恢复；TtsPlayer 通过 reportProgress
 //    上报进度；reader 朗读按钮通过 playbackStart 接入（换书冲突 → fab 弹窗）。
@@ -232,7 +233,7 @@ async function pushNow(): Promise<void> {
   const s = store
   if (!s) return
   try {
-    await fetch('/api/state', {
+    await safeFetch('/api/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key: PLAYBACK_STATE_KEY, value: serializeForCloud(s) }),
@@ -245,7 +246,7 @@ async function pushNow(): Promise<void> {
 /** 按 id 拉取卡片（/api/cards → { cards: CardData[] }）。 */
 export async function fetchCardById(cardId: string): Promise<CardData | null> {
   try {
-    const res = await fetch('/api/cards')
+    const res = await safeFetch('/api/cards')
     if (!res.ok) return null
     const data = (await res.json()) as { cards?: unknown }
     if (!data || !Array.isArray(data.cards)) return null
@@ -262,7 +263,7 @@ export async function fetchCardById(cardId: string): Promise<CardData | null> {
 async function pollRemotePlayback(): Promise<void> {
   if (typeof window === 'undefined') return
   try {
-    const res = await fetch(`/api/state?key=${encodeURIComponent(PLAYBACK_STATE_KEY)}`)
+    const res = await safeFetch(`/api/state?key=${encodeURIComponent(PLAYBACK_STATE_KEY)}`)
     if (!res.ok) return
     const data = (await res.json()) as { values?: Record<string, string | null> }
     const raw = data.values?.[PLAYBACK_STATE_KEY]
@@ -332,7 +333,7 @@ export async function restorePlaybackFromCloud(): Promise<PlaybackState | null> 
   if (typeof window === 'undefined') return null
   if (store) return store // 本地已有会话优先
   try {
-    const res = await fetch(`/api/state?key=${encodeURIComponent(PLAYBACK_STATE_KEY)}`)
+    const res = await safeFetch(`/api/state?key=${encodeURIComponent(PLAYBACK_STATE_KEY)}`)
     if (!res.ok) return null
     const data = (await res.json()) as { values?: Record<string, string | null> }
     const raw = data.values?.[PLAYBACK_STATE_KEY]
@@ -631,7 +632,7 @@ function parsePlayItems(raw: unknown): PlayItem[] {
 /** 拉取待播放列表（按 ord 升序）。 */
 export async function fetchPlaylist(): Promise<PlayItem[]> {
   try {
-    const res = await fetch('/api/playlist')
+    const res = await safeFetch('/api/playlist')
     if (!res.ok) return []
     const data = (await res.json()) as { items?: unknown }
     return parsePlayItems(data.items)
@@ -652,7 +653,7 @@ export async function addToPlaylist(
   const list = entries.filter((e) => e.cardId)
   if (list.length === 0) return false
   try {
-    const res = await fetch('/api/playlist', {
+    const res = await safeFetch('/api/playlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(list.length === 1 ? list[0] : { items: list }),
@@ -668,7 +669,7 @@ export async function removePlaylistItems(ids: string[]): Promise<boolean> {
   const q = ids.filter(Boolean).join(',')
   if (!q) return true
   try {
-    const res = await fetch(`/api/playlist?ids=${encodeURIComponent(q)}`, {
+    const res = await safeFetch(`/api/playlist?ids=${encodeURIComponent(q)}`, {
       method: 'DELETE',
     })
     return res.ok

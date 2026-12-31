@@ -1,3 +1,4 @@
+import { safeFetch } from '@/lib/api'
 // media-refs — 从编辑器块文本中检测全部富媒体引用（图片 / 表格 / mermaid /
 // SVG / 代码块 / 公式 / 音频 / 视频），供 MediaRefStrip（块顶预览条）、
 // MediaDetailDialog（放大详情）、MediaEditDialog（可视化编辑）共用。
@@ -323,7 +324,7 @@ export function downloadMedia(ref: MediaRef): void {
     const label = ref.label || MEDIA_KIND_LABEL[kind]
     void (async () => {
       try {
-        const res = await fetch(url)
+        const res = await safeFetch(url)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const blob = await res.blob()
         downloadBlobFile(`${label}-${fileTimestamp()}.${mediaFileExt(blob.type, kind)}`, blob)
@@ -521,7 +522,6 @@ interface FlowToken {
 }
 
 /** 箭头收尾形式（长在前短在后，保证贪心匹配） */
-const FLOW_CLOSER_RE =
   /^(?:-{2,}>|-\.+->|-\.->|={2,}>|-->|==>|\.->|-{3,}|-{2,}|-\.-|-\.|={2,}|\.-)/
 
 /** 把箭头片段归类为 4 种受支持样式；无法归类返回 null。 */

@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // SharedConversationView — 公开「AI 对话」分享视图（访客无需登录）。
 // 自取数：GET /api/share/:token →
@@ -22,6 +23,7 @@
 // 两种形态：
 //   • 全屏（onExit 提供时显示返回按钮）——供 /share/[token] 页面挂载；
 //   • embedded（嵌入 Dialog 预览）——供分享中心「预览」按钮使用。
+import { useRouter } from 'next/navigation'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
@@ -408,6 +410,7 @@ function BubbleMenu({
 // ---------- 主组件 ----------
 
 export function SharedConversationView({ token, onExit, embedded = false }: SharedConversationViewProps) {
+  const router = useRouter()
   const [state, setState] = React.useState<ViewState>({ status: 'loading' })
   const [zoomImg, setZoomImg] = React.useState<string | null>(null)
   // ---- 自研菜单 / 多选 / 追问 / 导出 ----
@@ -500,7 +503,7 @@ export function SharedConversationView({ token, onExit, embedded = false }: Shar
       void (async () => {
         try {
           // 与 ChatTool 相同的服务端 TTS 机制（/api/tts + Audio）
-          const res = await fetch('/api/tts', {
+          const res = await safeFetch('/api/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, voice: 'tongtong', speed: 1 }),
@@ -629,7 +632,7 @@ export function SharedConversationView({ token, onExit, embedded = false }: Shar
     if (!q) return
     setFollowupBusy(true)
     try {
-      const convRes = await fetch('/api/conversations', {
+      const convRes = await safeFetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -645,7 +648,7 @@ export function SharedConversationView({ token, onExit, embedded = false }: Shar
       const convId = convData.conversation?.id
       if (!convId) throw new Error('新建追问对话失败')
       const content = `【选中文本】\n${followupFor.content.slice(0, 2000)}\n\n【来源】共享对话「${conversation.title}」\n\n【追问】\n${q}`
-      const msgRes = await fetch(`/api/conversations/${encodeURIComponent(convId)}/messages`, {
+      const msgRes = await safeFetch(`/api/conversations/${encodeURIComponent(convId)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: [{ role: 'user', content }] }),
@@ -660,7 +663,8 @@ export function SharedConversationView({ token, onExit, embedded = false }: Shar
       if (embedded) {
         window.dispatchEvent(new CustomEvent('app:openConversation', { detail: { id: convId } }))
       } else {
-        window.location.href = `/?conv=${encodeURIComponent(convId)}`
+        // 站内跳转走 App Router，避免整页刷新丢掉当前上下文
+        router.push(`/?conv=${encodeURIComponent(convId)}`)
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '追问失败，请重试')

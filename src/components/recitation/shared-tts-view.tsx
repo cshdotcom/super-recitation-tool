@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // SharedTtsView — 访客端「TTS 朗读分享」页（kind='tts'，v2.10.0+）。
 // GET /api/share/:token → { tts: { title, items: [{ title, url, mime, bytes }] } }
@@ -45,7 +46,7 @@ export function SharedTtsView({
     let alive = true
     void (async () => {
       try {
-        const res = await fetch(`/api/share/${encodeURIComponent(token)}`)
+        const res = await safeFetch(`/api/share/${encodeURIComponent(token)}`)
         const data = (await res.json().catch(() => ({}))) as {
           tts?: { title?: string; items?: SharedTtsItem[] }
           share?: { expiresAt?: string | null }
@@ -129,7 +130,6 @@ export function SharedTtsView({
                       </span>
                     )}
                   </div>
-                  {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
                   <audio
                     controls
                     preload="none"

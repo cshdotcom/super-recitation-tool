@@ -152,7 +152,6 @@ export function HomeView({
   onShareCard,
   onRenameCard,
   onTogglePin,
-  onMoveCard,
   onDuplicateCard,
   onDeleteCard,
   onBatchDelete,

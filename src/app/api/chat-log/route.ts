@@ -5,6 +5,7 @@
 //        /api/chat-log?cardId=<id>&mode=.. 清空该卡片该模式全部对话
 //        /api/chat-log?all=1               清空全部对话记录
 import { NextRequest, NextResponse } from 'next/server'
+import { apiFailure } from '@/lib/api-error'
 import { db } from '@/lib/db'
 import { requireAccount } from '@/lib/auth'
 
@@ -42,10 +43,7 @@ export async function GET(req: NextRequest) {
     })
   } catch (err) {
     console.error('[GET /api/chat-log] failed:', err)
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : '加载失败' },
-      { status: 500 },
-    )
+    return apiFailure('api/chat-log 加载失败', err)
   }
 }
 
@@ -94,10 +92,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ id: row.id })
   } catch (err) {
     console.error('[POST /api/chat-log] failed:', err)
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : '保存失败' },
-      { status: 500 },
-    )
+    return apiFailure('api/chat-log 保存失败', err)
   }
 }
 
@@ -125,9 +120,6 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: '缺少删除参数' }, { status: 400 })
   } catch (err) {
     console.error('[DELETE /api/chat-log] failed:', err)
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : '删除失败' },
-      { status: 500 },
-    )
+    return apiFailure('api/chat-log 删除失败', err)
   }
 }

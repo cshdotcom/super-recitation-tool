@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { chatComplete, extractJSON } from '@/lib/ai'
 import { getAIConfig } from '@/lib/settings'
+import { apiFailure } from '@/lib/api-error'
 
 export async function POST(req: NextRequest) {
   try {
@@ -49,8 +50,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ chunks })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/chunk] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/chunk', err)
   }
 }

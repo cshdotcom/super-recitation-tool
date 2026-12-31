@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 
@@ -70,9 +71,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ items })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/format-history] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/format-history', err)
   }
 }
 
@@ -129,8 +128,6 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json({ item: { id: item.id, createdAt: item.createdAt.toISOString() } }, { status: 201 })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/format-history] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/format-history', err)
   }
 }

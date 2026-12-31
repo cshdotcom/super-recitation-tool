@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // SearchOverlay — 统一检索组件（一个组件两种模式）：
 //
@@ -265,7 +266,7 @@ export function SearchOverlay({
       // 书本 + 文章素材：一次拉全量卡（单用户量小），本地匹配
       if (sc === 'all' || sc === 'books' || sc === 'articles') {
         try {
-          const res = await fetch('/api/cards')
+          const res = await safeFetch('/api/cards')
           if (!res.ok) throw new Error('加载书本失败')
           const data = (await res.json()) as { cards?: CardData[] }
           const cards = data.cards ?? []
@@ -316,7 +317,7 @@ export function SearchOverlay({
       // AI 对话：服务端全局搜索（标题 + 全部消息）
       if (sc === 'all' || sc === 'conversations') {
         try {
-          const res = await fetch(
+          const res = await safeFetch(
             `/api/conversations?q=${encodeURIComponent(q)}${excludeConvCode ? '&excludeCode=1' : ''}`,
           )
           if (!res.ok) throw new Error('搜索对话失败')

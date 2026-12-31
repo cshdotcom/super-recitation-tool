@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 收藏题目（favorite=true 的 QuizItem）+ AI 能力（与错题本完全对齐）：
 //   • 搜索（题目/答案/书名输入即筛 + 命中高亮）、排序（时间/字母 正倒序，localStorage 记忆）
@@ -351,7 +352,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
 
   const loadItems = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/quiz-items?favorite=1')
+      const res = await safeFetch('/api/quiz-items?favorite=1')
       if (!res.ok) throw new Error('加载收藏失败')
       const data = (await res.json()) as { items: QuizItemData[] }
       setItems(data.items ?? [])
@@ -380,7 +381,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
   const unfavorite = async (id: string) => {
     setRemovingId(id)
     try {
-      const res = await fetch('/api/quiz-items', {
+      const res = await safeFetch('/api/quiz-items', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, favorite: false }),
@@ -493,9 +494,6 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
     setSelected(allSelected ? new Set() : new Set(filteredItems.map((i) => i.id)))
   }
 
-  const invertSelect = () =>
-    setSelected(new Set(filteredItems.filter((i) => !selected.has(i.id)).map((i) => i.id)))
-
   const exitSelectMode = () => {
     setSelectMode(false)
     setSelected(new Set())
@@ -548,7 +546,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
     setAiPickBusy(true)
     const tid = toast.loading(`AI 正在挑选最值得练习的 ${count} 道题…`)
     try {
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -590,10 +588,10 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
       await Promise.all(
         ids.map(async (id) => {
           if (kind === 'delete') {
-            const res = await fetch(`/api/quiz-items?id=${id}`, { method: 'DELETE' })
+            const res = await safeFetch(`/api/quiz-items?id=${id}`, { method: 'DELETE' })
             if (!res.ok) throw new Error('删除失败')
           } else {
-            const res = await fetch('/api/quiz-items', {
+            const res = await safeFetch('/api/quiz-items', {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ id, favorite: false }),
@@ -665,7 +663,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
     const hit = cache.get(cardId)
     if (hit !== undefined) return hit
     try {
-      const res = await fetch('/api/cards')
+      const res = await safeFetch('/api/cards')
       if (res.ok) {
         const data = (await res.json()) as { cards?: { id: string; content: string }[] }
         for (const c of data.cards ?? []) cache.set(c.id, c.content)
@@ -692,7 +690,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
     setAiLoading(true)
     const tid = toast.loading('AI 正在举一反三…')
     try {
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -723,7 +721,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
     setSimilarBusy(true)
     const tid = toast.loading('AI 正在生成相似新题…')
     try {
-      const res = await fetch('/api/quiz', {
+      const res = await safeFetch('/api/quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -792,7 +790,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
     try {
       const context = await getCardContent(item.cardId)
       toast.loading('AI 正在解析…', { id: tid })
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -840,7 +838,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
         ),
         RICH_FORMAT_HINT,
       ]
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -872,7 +870,7 @@ export function FavoritesView({ onBack }: FavoritesViewProps) {
     setSavingPaper(true)
     try {
       const paperItems = parseExtendItems(aiText)
-      const res = await fetch('/api/papers', {
+      const res = await safeFetch('/api/papers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // Client-safe helpers for per-context voice preferences (音色/倍速默认).
 // Prefs are persisted server-side via PATCH /api/settings; the server
@@ -29,7 +30,7 @@ export function getVoicePref(
  */
 export async function saveVoicePref(ctx: string, pref: VoicePref): Promise<boolean> {
   try {
-    const res = await fetch('/api/settings', {
+    const res = await safeFetch('/api/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ voicePrefs: { [ctx]: pref } }),

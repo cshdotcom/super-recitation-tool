@@ -1,3 +1,4 @@
+import { safeFetch } from '@/lib/api'
 // POST /api/upload — 图片/音频/视频服务器上传（编辑器「插入图片」与富媒体引用转存）。
 // Body: { url?: string, dataUrl?: string, name?: string }
 //   • url    → 服务端抓取远程文件（按 Content-Type 判类型与大小），转存 base64
@@ -74,7 +75,7 @@ export async function POST(req: NextRequest) {
       base64 = m[2]
     } else if (typeof body?.url === 'string' && /^https?:\/\//i.test(body.url)) {
       // 远程链接 → 服务端抓取，按 Content-Type 判断类型与大小
-      const res = await fetch(body.url, {
+      const res = await safeFetch(body.url, {
         signal: AbortSignal.timeout(15000),
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BeishuBa/1.0)' },
       }).catch(() => null)

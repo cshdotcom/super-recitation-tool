@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
@@ -126,14 +127,14 @@ export function ImportSheet({
     setPdfEngine(v)
     void (async () => {
       try {
-        let res = await fetch('/api/settings', {
+        let res = await safeFetch('/api/settings', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pdfEngine: v }),
         })
         // 兼容仅提供 PUT 的旧接口形态
         if (res.status === 405 || res.status === 404) {
-          res = await fetch('/api/settings', {
+          res = await safeFetch('/api/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ pdfEngine: v }),
@@ -186,7 +187,7 @@ export function ImportSheet({
       // PDF 多引擎解析链：携带当前选择的引擎（auto/unpdf/pdf-parse）
       fd.append('engine', pdfEngine)
       if (pdfMode) fd.append('pdfMode', pdfMode)
-      const res = await fetch('/api/parse', { method: 'POST', body: fd })
+      const res = await safeFetch('/api/parse', { method: 'POST', body: fd })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         const isPdfFile = /\.pdf$/i.test(file.name) || file.type === 'application/pdf'
@@ -272,7 +273,7 @@ export function ImportSheet({
     }
     setAiLoading(true)
     try {
-      const res = await fetch('/api/title', {
+      const res = await safeFetch('/api/title', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: text }),

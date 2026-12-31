@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { clearCookieValue, destroySession, SESSION_COOKIE } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export async function POST() {
   try {
@@ -12,8 +13,6 @@ export async function POST() {
     res.headers.append('Set-Cookie', clearCookieValue())
     return res
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/auth/logout] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/auth/logout', err)
   }
 }

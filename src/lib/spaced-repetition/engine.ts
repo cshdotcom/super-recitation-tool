@@ -201,7 +201,6 @@ function computeSm2(input: FullComputeInput): ComputeResult {
   const log: ComputeLogLine[] = [
     { step: 'SM-2', detail: `q=${sm2Quality(action)} EF: ${ease.toFixed(2)}→${scheduled.ease.toFixed(2)} 间隔=${scheduled.interval}天`, value: scheduled.interval },
   ]
-  const m = cloneMemory(m0)
   const newS = scheduled.interval
   const newD = clamp(5 + (2.5 - scheduled.ease) * 4, 1, 10)
   return finalizeMemory(m0, grade, c, now, scheduled.nextReviewAt, scheduled.interval, newS, newD, scheduled.reviewCount, m0.lapses + (action === 'forget' ? 1 : 0), action === 'forget' ? 'relearn' : 'review', prevRsm2(m0, now), log, durationSec, scheduled.ease, scheduled.reviewCount)

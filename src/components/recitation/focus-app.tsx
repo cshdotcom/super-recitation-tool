@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 专注（重做版）—— 不再锁死浏览器。
 //
@@ -26,7 +27,6 @@ import {
   Loader2,
   Minus,
   Music,
-  Pause,
   Play,
   Plus,
   Settings2,
@@ -284,7 +284,7 @@ export function FocusApp({ onBack }: FocusAppProps) {
 
   const fetchList = React.useCallback(async () => {
     try {
-      const res = await fetch(`/api/focus?tzOffset=${new Date().getTimezoneOffset()}`)
+      const res = await safeFetch(`/api/focus?tzOffset=${new Date().getTimezoneOffset()}`)
       if (!res.ok) throw new Error('加载专注内容失败')
       const data = (await res.json()) as {
         contents?: FocusContentData[]
@@ -465,12 +465,12 @@ export function FocusApp({ onBack }: FocusAppProps) {
     try {
       const payload = { name: trimmed.slice(0, 30), minutes: mMinutes, bg }
       const res = editing
-        ? await fetch('/api/focus', {
+        ? await safeFetch('/api/focus', {
             method: 'PATCH',
             headers: JSON_HEADERS,
             body: JSON.stringify({ id: editing.id, ...payload }),
           })
-        : await fetch('/api/focus', {
+        : await safeFetch('/api/focus', {
             method: 'POST',
             headers: JSON_HEADERS,
             body: JSON.stringify(payload),
@@ -519,7 +519,7 @@ export function FocusApp({ onBack }: FocusAppProps) {
 
   const doDelete = async (c: FocusContentData) => {
     try {
-      const res = await fetch('/api/focus', {
+      const res = await safeFetch('/api/focus', {
         method: 'DELETE',
         headers: JSON_HEADERS,
         body: JSON.stringify({ id: c.id }),
@@ -573,7 +573,6 @@ export function FocusApp({ onBack }: FocusAppProps) {
   // ---------- 展示用 ----------
   const displaySec = getDisplaySec(st)
   const elapsedSec = getElapsedSec(st)
-  const modeLabel = mode === 'countdown' ? '倒计时' : '正计时'
   const overlayBgUrl = resolveBgUrl(activeContent?.bg ?? '')
   const goalActive = mode === 'countdown' || goalOn
 

@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { createPortal } from 'react-dom'
@@ -18,7 +19,6 @@ import {
   Loader2,
   Merge,
   Pause,
-  Pencil,
   Play,
   Plus,
   Repeat,
@@ -542,7 +542,7 @@ export function TtsPlayer({
     const tid = toast.loading(`正在导出 ${idxs.length} 块朗读…`)
     try {
       const eng = currentEngine()
-      const res = await fetch('/api/tts/export', {
+      const res = await safeFetch('/api/tts/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -604,7 +604,7 @@ export function TtsPlayer({
     const tid = toast.loading(`正在准备分享 ${idxs.length} 块朗读…`)
     try {
       const eng = currentEngine()
-      const res = await fetch('/api/shares', {
+      const res = await safeFetch('/api/shares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1050,7 +1050,7 @@ export function TtsPlayer({
     setLoading(true)
     void (async () => {
       try {
-        const res = await fetch('/api/tts', {
+        const res = await safeFetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2327,7 +2327,7 @@ export function useQuickTts(context: string, settings: SettingsData | null): Qui
       void (async () => {
         const tid = toast.loading('正在生成语音…')
         try {
-          const res = await fetch('/api/tts', {
+          const res = await safeFetch('/api/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2659,7 +2659,7 @@ export function speakOnce(
     }
     void (async () => {
       try {
-        const res = await fetch('/api/tts', {
+        const res = await safeFetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2819,7 +2819,7 @@ export function SelectionReadPlayer({
         }
         void (async () => {
           try {
-            const res = await fetch('/api/tts', {
+            const res = await safeFetch('/api/tts', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({

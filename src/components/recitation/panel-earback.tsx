@@ -1,10 +1,10 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
   ChevronLeft,
   ChevronRight,
-  Loader2,
   Mic,
   Square,
   Volume2,
@@ -123,7 +123,7 @@ export function EarbackPanel({ content }: EarbackPanelProps) {
     try {
       const fd = new FormData()
       fd.append('file', blob, 'rec.webm')
-      const res = await fetch('/api/asr', { method: 'POST', body: fd })
+      const res = await safeFetch('/api/asr', { method: 'POST', body: fd })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         throw new Error(err.error || '识别失败')

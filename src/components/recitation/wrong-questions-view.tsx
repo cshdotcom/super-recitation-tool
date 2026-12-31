@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { createPortal } from 'react-dom'
@@ -291,7 +292,7 @@ export function WrongQuestionsView({
   const [stats, setStats] = React.useState<WrongStats | null>(null)
   const [items, setItems] = React.useState<QuizItemData[]>([])
   const [loading, setLoading] = React.useState(true)
-  const [clearing, setClearing] = React.useState(false)
+  const [, setClearing] = React.useState(false)
   const [removeN, setRemoveN] = React.useState<AutoRemoveThreshold>(autoRemove ?? 2)
   const [mode, setMode] = React.useState<ViewMode>('list')
   const [done, setDone] = React.useState<{ right: number; total: number } | null>(null)
@@ -389,7 +390,7 @@ export function WrongQuestionsView({
 
   const loadStats = React.useCallback(async () => {
     try {
-      const res = await fetch(`/api/quiz-items?stats=1&tzOffset=${new Date().getTimezoneOffset()}`)
+      const res = await safeFetch(`/api/quiz-items?stats=1&tzOffset=${new Date().getTimezoneOffset()}`)
       if (!res.ok) throw new Error('加载统计失败')
       setStats((await res.json()) as WrongStats)
     } catch (err) {
@@ -399,7 +400,7 @@ export function WrongQuestionsView({
 
   const loadItems = React.useCallback(async () => {
     try {
-      const res = await fetch('/api/quiz-items?wrong=1')
+      const res = await safeFetch('/api/quiz-items?wrong=1')
       if (!res.ok) throw new Error('加载错题失败')
       const data = (await res.json()) as { items: QuizItemData[] }
       setItems(data.items ?? [])
@@ -543,7 +544,7 @@ export function WrongQuestionsView({
     setRemoveN(n)
     onChangeAutoRemove?.(n)
     try {
-      const res = await fetch('/api/settings', {
+      const res = await safeFetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ quizAutoRemove: n }),
@@ -558,7 +559,7 @@ export function WrongQuestionsView({
   const clearAll = async () => {
     setClearing(true)
     try {
-      const res = await fetch('/api/quiz-items?wrong=1', { method: 'DELETE' })
+      const res = await safeFetch('/api/quiz-items?wrong=1', { method: 'DELETE' })
       if (!res.ok) throw new Error('清空失败')
       toast.success('错题已清空')
       setSelectMode(false)
@@ -580,14 +581,14 @@ export function WrongQuestionsView({
       if (kind === 'delete') {
         await Promise.all(
           ids.map(async (id) => {
-            const res = await fetch(`/api/quiz-items?id=${id}`, { method: 'DELETE' })
+            const res = await safeFetch(`/api/quiz-items?id=${id}`, { method: 'DELETE' })
             if (!res.ok) throw new Error('删除失败')
           }),
         )
       } else {
         await Promise.all(
           ids.map(async (id) => {
-            const res = await fetch('/api/quiz-items', {
+            const res = await safeFetch('/api/quiz-items', {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(
@@ -619,7 +620,7 @@ export function WrongQuestionsView({
   // ---- 单条收藏/取消收藏 ----
   const toggleFavorite = async (item: QuizItemData) => {
     try {
-      const res = await fetch('/api/quiz-items', {
+      const res = await safeFetch('/api/quiz-items', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: item.id, favorite: !item.favorite }),
@@ -643,7 +644,7 @@ export function WrongQuestionsView({
     setSimilarBusy(true)
     const tid = toast.loading('AI 正在生成相似新题…')
     try {
-      const res = await fetch('/api/quiz', {
+      const res = await safeFetch('/api/quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -716,7 +717,7 @@ export function WrongQuestionsView({
     setAiPickBusy(true)
     const tid = toast.loading(`AI 正在挑选最值得练习的 ${count} 道题…`)
     try {
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -764,7 +765,7 @@ export function WrongQuestionsView({
     setExtendBase(use)
     const tid = toast.loading('AI 正在举一反三…')
     try {
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -815,7 +816,7 @@ export function WrongQuestionsView({
     }
     setExtendSaving(true)
     try {
-      const res = await fetch('/api/papers', {
+      const res = await safeFetch('/api/papers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -887,7 +888,7 @@ export function WrongQuestionsView({
     const hit = cache.get(cardId)
     if (hit !== undefined) return hit
     try {
-      const res = await fetch('/api/cards')
+      const res = await safeFetch('/api/cards')
       if (res.ok) {
         const data = (await res.json()) as { cards?: { id: string; content: string }[] }
         for (const c of data.cards ?? []) cache.set(c.id, c.content)
@@ -910,7 +911,7 @@ export function WrongQuestionsView({
     try {
       const context = await getCardContent(item.cardId)
       const my = userAnswers[userAnswerKey(item.cardId, item.question)]?.userAnswer
-      const res = await fetch('/api/chat', {
+      const res = await safeFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: ctrl.signal,
@@ -2304,7 +2305,7 @@ export function PracticeBoard({
     const myAnswer = picked || input || ''
     const nextRight = result === 'right' ? right + 1 : right
     try {
-      const res = await fetch('/api/quiz-items', {
+      const res = await safeFetch('/api/quiz-items', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

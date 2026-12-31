@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // Multi-image OCR editor: add several photos (cross-page / 多张合并), freely
 // crop each one with the handwritten FreeCropBox (8-handle 自由拉升裁剪框),
@@ -229,7 +230,7 @@ export function ImageOcrEditor({ open, onOpenChange, onText }: ImageOcrEditorPro
           if (mode === 'crop' && img.cropPixels) {
             body.crop = img.cropPixels
           }
-          const res = await fetch('/api/ocr', {
+          const res = await safeFetch('/api/ocr', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),

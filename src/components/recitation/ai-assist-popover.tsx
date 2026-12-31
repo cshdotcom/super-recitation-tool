@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // AiAssistPopover — 富媒体编辑器的临时 AI 助理悬浮窗（右下角，非模态）。
 //   • 临时会话：消息只存组件 state（内存），关闭即清空，绝不落库
@@ -592,7 +593,7 @@ export function AiAssistPopover({
     setLoading(true)
     setMessages((m) => [...m, { role: 'user', content: baseText, ...(imgs.length ? { images: imgs } : {}) }])
     try {
-      const res = await fetch('/api/media-ai', {
+      const res = await safeFetch('/api/media-ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

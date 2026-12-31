@@ -6,6 +6,7 @@
 // PUT    /api/state  { key, value } 或 { entries: [{key,value},...] }  -> { ok: true }
 // DELETE /api/state?key=<k> | ?prefix=<p>
 import { NextRequest, NextResponse } from 'next/server'
+import { apiFailure } from '@/lib/api-error'
 import { db } from '@/lib/db'
 import { requireAccount } from '@/lib/auth'
 
@@ -75,11 +76,7 @@ export async function PUT(req: NextRequest) {
     )
     return NextResponse.json({ ok: true })
   } catch (err) {
-    console.error('[PUT /api/state] failed:', err)
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : '保存失败' },
-      { status: 500 },
-    )
+    return apiFailure('PUT /api/state', err)
   }
 }
 

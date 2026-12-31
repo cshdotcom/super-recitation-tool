@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 专注总线 (focus bus) — 跨组件 / 跨页面的专注会话状态存储 + 全局浮时钟。
 //
@@ -485,7 +486,7 @@ async function logToServer(
   name: string,
 ): Promise<boolean> {
   try {
-    const res = await fetch('/api/focus/log', {
+    const res = await safeFetch('/api/focus/log', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contentId: contentId ?? undefined, name, seconds }),
@@ -703,7 +704,7 @@ export interface FocusHistoryEntry {
 /** 拉取今天的专注会话记录（服务端） */
 export async function fetchTodayFocusLogs(): Promise<FocusHistoryEntry[]> {
   try {
-    const res = await fetch(
+    const res = await safeFetch(
       `/api/focus/log?tzOffset=${new Date().getTimezoneOffset()}`,
     )
     if (!res.ok) throw new Error('加载专注记录失败')
@@ -717,7 +718,7 @@ export async function fetchTodayFocusLogs(): Promise<FocusHistoryEntry[]> {
 /** 删除单条专注记录（服务端） */
 export async function deleteFocusLog(id: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/focus/log?id=${encodeURIComponent(id)}`, {
+    const res = await safeFetch(`/api/focus/log?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
     })
     if (!res.ok) throw new Error('删除专注记录失败')
@@ -1169,7 +1170,7 @@ function defaultPosPx(): { left: number; top: number } {
 
 async function loadClockPos(): Promise<FocusClockPos | null> {
   try {
-    const res = await fetch(`/api/state?key=${encodeURIComponent(FOCUS_CLOCK_POS_KEY)}`)
+    const res = await safeFetch(`/api/state?key=${encodeURIComponent(FOCUS_CLOCK_POS_KEY)}`)
     if (!res.ok) return null
     const data = (await res.json()) as { values?: Record<string, string | null> }
     const raw = data.values?.[FOCUS_CLOCK_POS_KEY]
@@ -1335,7 +1336,7 @@ export function FocusFloatingClock() {
     let alive = true
     const load = async () => {
       try {
-        const res = await fetch(`/api/focus?tzOffset=${new Date().getTimezoneOffset()}`)
+        const res = await safeFetch(`/api/focus?tzOffset=${new Date().getTimezoneOffset()}`)
         if (!res.ok) throw new Error('加载统计失败')
         const data = (await res.json()) as {
           contents?: { todaySeconds: number; focusCount: number }[]

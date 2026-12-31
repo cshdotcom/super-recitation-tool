@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getZAI } from '@/lib/zai'
 import { getSessionUser } from '@/lib/auth'
 import { db } from '@/lib/db'
+import { apiFailure } from '@/lib/api-error'
 
 const SETTINGS_ID = 'singleton'
 /** 单次识别音频上限（字节）。识别不做切片，超限直接报错。 */
@@ -286,8 +287,6 @@ export async function POST(req: NextRequest) {
       typeof response?.text === 'string' ? response.text : ''
     return NextResponse.json({ text })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/asr] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/asr', err)
   }
 }

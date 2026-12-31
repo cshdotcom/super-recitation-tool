@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 浏览器相机 — 完整版拍照识别:
 //   • 连拍多页 (已拍 N 徽标 + 缩略图条，跨页按顺序合并识别)
@@ -340,7 +341,7 @@ export function CameraCapture({ open, onOpenChange, onText, mode = 'ocr', onPhot
   }, [open, viewMode, currentId])
 
   // photo 模式：导出当前裁剪结果并回调 onPhoto（独立页时回传 opener 并关闭）
-  const exportCurrentPhoto = async () => {
+  const _exportCurrentPhoto = async () => {
     if (!current) return
     try {
       const out = current.cropPixels
@@ -441,7 +442,7 @@ export function CameraCapture({ open, onOpenChange, onText, mode = 'ocr', onPhot
   const recognizeOne = async (photo: PhotoItem): Promise<string> => {
     const body: { image: string; crop?: CropBox } = { image: photo.dataUrl }
     if (photo.cropPixels) body.crop = photo.cropPixels
-    const res = await fetch('/api/ocr', {
+    const res = await safeFetch('/api/ocr', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

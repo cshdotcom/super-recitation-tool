@@ -10,6 +10,7 @@ import sharp from 'sharp'
 import { NextRequest, NextResponse } from 'next/server'
 import { chatComplete } from '@/lib/ai'
 import { getAIConfig } from '@/lib/settings'
+import { apiFailure } from '@/lib/api-error'
 
 interface CropBox {
   x: number
@@ -100,8 +101,6 @@ export async function POST(req: NextRequest) {
     const text = await runVision(buffer, mime)
     return NextResponse.json({ text })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/ocr] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/ocr', err)
   }
 }

@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 转盘抽背 (WheelPanel) — 背书匠-style spin wheel recitation tool.
 //
@@ -333,6 +334,8 @@ export function WheelPanel({ content, settings, cardId, card }: WheelPanelProps)
   const pickedItem = wheel?.items.find((i) => i.id === pickedId) ?? null
   const pickedDone = pickedItem ? doneToday.has(pickedItem.id) : false
 
+  // 依赖项必须是简单表达式（react-hooks/use-memo），先把条目签名提到外面
+  const itemIdsKey = wheel?.items.map((i) => i.id).join('|') ?? ''
   const gradient = React.useMemo(() => {
     if (wedgeCount === 0) return 'conic-gradient(#e4e4e7 0deg 360deg)'
     const stops = wedges.map(
@@ -341,7 +344,7 @@ export function WheelPanel({ content, settings, cardId, card }: WheelPanelProps)
     )
     return `conic-gradient(${stops.join(', ')})`
      
-  }, [wedgeCount, segAngle, wheel?.id, wheel?.items.map((i) => i.id).join('|')])
+  }, [wedgeCount, segAngle, wheel?.id, itemIdsKey])
 
   // ------------------------------ spin ------------------------------
 
@@ -481,7 +484,7 @@ export function WheelPanel({ content, settings, cardId, card }: WheelPanelProps)
     if (source === 'ai') {
       setAiLoading(true)
       try {
-        const res = await fetch('/api/chunk', {
+        const res = await safeFetch('/api/chunk', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content }),

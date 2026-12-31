@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
@@ -244,7 +245,7 @@ export default function Page() {
     mainConvEnsuredRef.current = true
     void (async () => {
       try {
-        const res = await fetch('/api/conversations', {
+        const res = await safeFetch('/api/conversations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'ensure-main' }),
@@ -413,7 +414,7 @@ export default function Page() {
         const keywords = merged
         const tid = toast.loading('正在保存修改…')
         try {
-          const res = await fetch(`/api/cards/${encodeURIComponent(currentCard.id)}`, {
+          const res = await safeFetch(`/api/cards/${encodeURIComponent(currentCard.id)}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ title, content, keywords, blocks }),
@@ -436,7 +437,7 @@ export default function Page() {
       // 新建卡片
       const tid = toast.loading('正在创建背书卡…')
       try {
-        const res = await fetch('/api/cards', {
+        const res = await safeFetch('/api/cards', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -505,7 +506,7 @@ export default function Page() {
       if (options.format) {
         const fid = toast.loading('AI 智能排版中…')
         try {
-          const res = await fetch('/api/autoformat', {
+          const res = await safeFetch('/api/autoformat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ content: payload.content }),
@@ -523,7 +524,7 @@ export default function Page() {
       // 阶段 2：AI 自动标记（标记 + 语义分块）
       const tid = toast.loading('AI 正在标记导入内容…')
       try {
-        const res = await fetch('/api/automark', {
+        const res = await safeFetch('/api/automark', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -599,7 +600,7 @@ export default function Page() {
       setAiMarkLoading(true)
       const tid = toast.loading(`AI 正在标记「${card.title}」…`)
       try {
-        const res = await fetch('/api/automark', {
+        const res = await safeFetch('/api/automark', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content: card.content, title: card.title, options }),
@@ -615,7 +616,7 @@ export default function Page() {
           data.blocks && data.blocks.length > 0
             ? data.blocks.map((b) => ({ front: b.front ?? '', back: b.back ?? '' }))
             : (card.blocks ?? [])
-        const res2 = await fetch(`/api/cards/${encodeURIComponent(card.id)}`, {
+        const res2 = await safeFetch(`/api/cards/${encodeURIComponent(card.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -675,7 +676,7 @@ export default function Page() {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/cards/${encodeURIComponent(next.id)}`, {
+        const res = await safeFetch(`/api/cards/${encodeURIComponent(next.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -707,7 +708,7 @@ export default function Page() {
   const handleDelete = React.useCallback(async (id: string) => {
     const tid = toast.loading('正在删除…')
     try {
-      const res = await fetch(`/api/cards/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      const res = await safeFetch(`/api/cards/${encodeURIComponent(id)}`, { method: 'DELETE' })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         throw new Error(err.error || '删除失败')
@@ -750,7 +751,7 @@ export default function Page() {
     async (card: CardData, categoryId?: string) => {
       const tid = toast.loading('正在创建副本…')
       try {
-        const res = await fetch('/api/cards', {
+        const res = await safeFetch('/api/cards', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -795,7 +796,7 @@ export default function Page() {
   // ---------- projects CRUD ----------
   const handleCreateProject = React.useCallback(async (name: string) => {
     try {
-      const res = await fetch('/api/projects', {
+      const res = await safeFetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
@@ -815,7 +816,7 @@ export default function Page() {
   const handleRenameProject = React.useCallback(async (id: string, name: string) => {
     setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, name } : p)))
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(id)}`, {
+      const res = await safeFetch(`/api/projects/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
@@ -831,7 +832,7 @@ export default function Page() {
     async (id: string) => {
       try {
         const moveTo = moveTargetRef.current === '__uncat__' ? '' : moveTargetRef.current
-        const res = await fetch(
+        const res = await safeFetch(
           `/api/projects/${encodeURIComponent(id)}?moveTo=${encodeURIComponent(moveTo)}`,
           { method: 'DELETE' },
         )
@@ -872,7 +873,7 @@ export default function Page() {
   const handleClearAll = React.useCallback(async () => {
     const tid = toast.loading('正在清空全部数据…')
     try {
-      const res = await fetch('/api/cards', { method: 'DELETE' })
+      const res = await safeFetch('/api/cards', { method: 'DELETE' })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         throw new Error(err.error || '清空失败')
@@ -900,7 +901,7 @@ export default function Page() {
       if (patch.theme) setTheme(patch.theme)
       void (async () => {
         try {
-          const res = await fetch('/api/settings', {
+          const res = await safeFetch('/api/settings', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(patch),

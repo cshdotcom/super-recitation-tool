@@ -1,7 +1,8 @@
 // POST /api/auth/login  { username, password } -> 200 { account } + session cookie
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { createSession, sessionCookie, verifyPassword } from '@/lib/auth'
+import { createSession, isSecureRequest, sessionCookie, verifyPassword } from '@/lib/auth'
+import { apiFailure } from '@/lib/api-error'
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,11 +19,9 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({
       account: { id: account.id, username: account.username, avatar: account.avatar },
     })
-    res.headers.append('Set-Cookie', sessionCookie(token))
+    res.headers.append('Set-Cookie', sessionCookie(token, isSecureRequest(req.headers)))
     return res
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/auth/login] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/auth/login', err)
   }
 }

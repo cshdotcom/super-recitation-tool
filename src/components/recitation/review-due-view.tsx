@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // 待复习：服务端 nextReviewAt 驱动的到期卡片（含计划覆盖后的到期卡）。
 // - 顶部算法选择器：FSRS / SM-2 / 固定 / 简单 / 自定义（localStorage 持久化，
@@ -362,7 +363,7 @@ export function ReviewDueView({ onBack, onOpenCard }: ReviewDueViewProps) {
     const ids = Array.from(selected)
     const tid = toast.loading(days >= 30 ? '正在忽略…' : '正在设置提醒…')
     try {
-      const res = await fetch('/api/review/due', {
+      const res = await safeFetch('/api/review/due', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cardIds: ids, days }),
@@ -423,7 +424,7 @@ export function ReviewDueView({ onBack, onOpenCard }: ReviewDueViewProps) {
     if (!item) return
     setScoring(true)
     try {
-      const res = await fetch('/api/review', {
+      const res = await safeFetch('/api/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

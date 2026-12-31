@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import { BarChart3, ChevronLeft, ChevronRight, Loader2, Search, Settings2, X } from 'lucide-react'
@@ -143,7 +144,7 @@ export function ReviewStatsView({ onBack, onOpenPlanManager, onOpenAlgorithmStat
       if (dayQuery.trim()) params.set('q', dayQuery.trim())
       void (async () => {
         try {
-          const res = await fetch(`/api/review?${params.toString()}`)
+          const res = await safeFetch(`/api/review?${params.toString()}`)
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
           const data = (await res.json()) as { items: DayReviewItem[] }
           if (!cancelled) setDayItems(data.items ?? [])
@@ -179,7 +180,7 @@ export function ReviewStatsView({ onBack, onOpenPlanManager, onOpenAlgorithmStat
     let cancelled = false
     ;(async () => {
       try {
-        const res = await fetch(`/api/review?tzOffset=${new Date().getTimezoneOffset()}`)
+        const res = await safeFetch(`/api/review?tzOffset=${new Date().getTimezoneOffset()}`)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = (await res.json()) as ReviewStats
         if (!cancelled) setStats(data)

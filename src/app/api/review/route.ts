@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireAccount } from '@/lib/auth'
-import { isReviewScheme, nextReviewDate, scheduleReview } from '@/lib/card'
+import { isReviewScheme, nextReviewDate } from '@/lib/card'
 import {
   type AlgorithmType,
   type CardMemory,

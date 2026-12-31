@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // AiFormatDialog — AI 智能排版审批流（v2.10.0+）。
 // 流程：
@@ -92,7 +93,7 @@ export function AiFormatDialog({
         instructionArg ? 'AI 正在按你的需求再修改…' : 'AI 正在排版并识别无关内容…',
       )
       try {
-        const res = await fetch('/api/autoformat', {
+        const res = await safeFetch('/api/autoformat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -140,7 +141,6 @@ export function AiFormatDialog({
       void run(initialText, '', strip)
     }
     if (!open) reset()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   // strip 勾选变化：只在还没出结果时生效（重跑由用户点按钮）

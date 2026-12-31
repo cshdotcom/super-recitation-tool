@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 import * as React from 'react'
 import {
@@ -101,7 +102,7 @@ export function AccountSheet({
 
   /** PATCH /api/auth/profile and push the returned account upward. */
   const patchProfile = async (body: Record<string, unknown>, successMsg: string) => {
-    const res = await fetch('/api/auth/profile', {
+    const res = await safeFetch('/api/auth/profile', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -175,7 +176,7 @@ export function AccountSheet({
 
   const handleLogout = async () => {
     try {
-      const res = await fetch('/api/auth/logout', { method: 'POST' })
+      const res = await safeFetch('/api/auth/logout', { method: 'POST' })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         throw new Error(data.error || '退出失败')

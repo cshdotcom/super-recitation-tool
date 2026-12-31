@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // ChatSidebar — AI 对话侧边栏（内容组件，不自带 Sheet；由 page.tsx 用
 // Sheet side="left" 或全屏覆盖挂载，open/onOpenChange 控制显隐与数据加载）。
@@ -157,7 +158,7 @@ export async function fetchConversation(
   id: string,
 ): Promise<ConversationDetail | null> {
   try {
-    const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`)
+    const res = await safeFetch(`/api/conversations/${encodeURIComponent(id)}`)
     if (!res.ok) return null
     const data = (await res.json()) as Partial<ConversationDetail>
     if (!data?.conversation || !Array.isArray(data.messages)) return null
@@ -177,7 +178,7 @@ export async function shareConversationLink(
   messageIds?: string[],
 ): Promise<string | null> {
   try {
-    const res = await fetch('/api/shares', {
+    const res = await safeFetch('/api/shares', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -212,7 +213,7 @@ export async function shareConversationLink(
 /** 确保主对话存在（POST /api/conversations ensure-main），返回主对话或 null。 */
 export async function ensureMainConversation(): Promise<ConversationSummary | null> {
   try {
-    const res = await fetch('/api/conversations', {
+    const res = await safeFetch('/api/conversations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'ensure-main' }),
@@ -421,7 +422,7 @@ export function ChatSidebar({
   const loadConversations = React.useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetch('/api/conversations')
+      const res = await safeFetch('/api/conversations')
       if (!res.ok) return
       const data = (await res.json()) as { conversations?: ConversationSummary[] }
       const list = data.conversations ?? []
@@ -429,7 +430,7 @@ export function ChatSidebar({
       if (!list.some((c) => c.isMain)) {
         const main = await ensureMainConversation()
         if (main) {
-          const res2 = await fetch('/api/conversations')
+          const res2 = await safeFetch('/api/conversations')
           if (res2.ok) {
             const data2 = (await res2.json()) as { conversations?: ConversationSummary[] }
             setConvs(data2.conversations ?? [])
@@ -469,7 +470,7 @@ export function ChatSidebar({
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const res = await fetch(
+          const res = await safeFetch(
             `/api/conversations?q=${encodeURIComponent(q)}`,
           )
           if (!res.ok) return
@@ -540,7 +541,7 @@ export function ChatSidebar({
     // 持久化 ord（0,1,2…）
     void (async () => {
       try {
-        const res = await fetch('/api/conversations', {
+        const res = await safeFetch('/api/conversations', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'reorder', ids: orderedIds }),
@@ -560,7 +561,7 @@ export function ChatSidebar({
     body: Record<string, unknown>,
   ): Promise<ConversationSummary | null> => {
     try {
-      const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+      const res = await safeFetch(`/api/conversations/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -610,7 +611,7 @@ export function ChatSidebar({
     if (!deleteTarget) return
     setDeleting(true)
     try {
-      const res = await fetch(
+      const res = await safeFetch(
         `/api/conversations/${encodeURIComponent(deleteTarget.id)}`,
         { method: 'DELETE' },
       )
@@ -638,7 +639,7 @@ export function ChatSidebar({
     if (!clearMainTarget) return
     setClearingMain(true)
     try {
-      const res = await fetch(
+      const res = await safeFetch(
         `/api/conversations/${encodeURIComponent(clearMainTarget.id)}/messages`,
         { method: 'DELETE' },
       )
@@ -667,7 +668,7 @@ export function ChatSidebar({
     }
     // 兜底：自建对话并通知 page.tsx 打开
     try {
-      const res = await fetch('/api/conversations', {
+      const res = await safeFetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type, cardId: cardId ?? '' }),
@@ -757,7 +758,7 @@ export function ChatSidebar({
     let ok = 0
     for (const c of selectedActionable) {
       try {
-        const res = await fetch(`/api/conversations/${encodeURIComponent(c.id)}`, {
+        const res = await safeFetch(`/api/conversations/${encodeURIComponent(c.id)}`, {
           method: 'DELETE',
         })
         if (res.ok) ok += 1

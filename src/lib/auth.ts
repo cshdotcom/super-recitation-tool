@@ -45,9 +45,20 @@ export async function createSession(accountId: string): Promise<string> {
   return token
 }
 
+/** 会话 Cookie 是否加 Secure：仅当确认走 HTTPS 时加，否则本地 http 登录会失效。
+ *  判定顺序：显式环境变量 COOKIE_SECURE=1/0 > 请求头 x-forwarded-proto=https。
+ */
+export function isSecureRequest(headers: Headers): boolean {
+  const forced = process.env.COOKIE_SECURE
+  if (forced === '1') return true
+  if (forced === '0') return false
+  return headers.get('x-forwarded-proto') === 'https'
+}
+
 /** Serialized Set-Cookie value for a fresh session. */
-export function sessionCookie(token: string): string {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE}`
+export function sessionCookie(token: string, secure = false): string {
+  const secureFlag = secure ? '; Secure' : ''
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${secureFlag}; Max-Age=${SESSION_MAX_AGE}`
 }
 
 /** Serialized Set-Cookie value that clears the session cookie. */

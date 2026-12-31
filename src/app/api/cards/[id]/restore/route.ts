@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
 import { serializeCard } from '@/lib/card'
+import { apiFailure } from '@/lib/api-error'
 
 export async function POST(
   _req: NextRequest,
@@ -24,8 +25,6 @@ export async function POST(
     })
     return NextResponse.json(serializeCard(restored))
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/cards/:id/restore] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/cards/[id]/restore', err)
   }
 }

@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // VoiceInput — 通用语音输入按钮，可插入任何输入框（AI问问/督背、简答题
 // 作答、自定义知识点、搜索框、笔记、编辑器等）。
@@ -216,7 +217,7 @@ export function VoiceInput({
       const fd = new FormData()
       fd.append('file', blob, 'voice-input.webm')
       fd.append('provider', provider)
-      const res = await fetch('/api/asr', { method: 'POST', body: fd })
+      const res = await safeFetch('/api/asr', { method: 'POST', body: fd })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         throw new Error((err as { error?: string }).error || '识别失败')

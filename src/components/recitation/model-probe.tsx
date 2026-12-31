@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // ModelProbe（v2.10.0+）— 设置页「识别模型列表 / 识别音色 / 测试调用」控件。
 // POST /api/ai/models：
@@ -56,7 +57,7 @@ export function ModelProbe({
     setLoading(true)
     const tid = toast.loading('正在识别模型列表…')
     try {
-      const res = await fetch('/api/ai/models', {
+      const res = await safeFetch('/api/ai/models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'list', kind, provider, baseURL, apiKey }),
@@ -91,7 +92,7 @@ export function ModelProbe({
     setTesting(true)
     const tid = toast.loading('正在真实调用测试…')
     try {
-      const res = await fetch('/api/ai/models', {
+      const res = await safeFetch('/api/ai/models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

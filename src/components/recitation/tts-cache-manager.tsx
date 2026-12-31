@@ -1,4 +1,5 @@
 'use client'
+import { safeFetch } from '@/lib/api'
 
 // TtsCacheManager（v2.10.0+）— 设置页「TTS 朗读缓存」管理区。
 //   • 统计：缓存条数 / 总体积 / 命中次数（= 省掉的合成调用）
@@ -20,7 +21,6 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -87,7 +87,7 @@ export function TtsCacheManager() {
   const load = React.useCallback(async (query: string) => {
     setLoading(true)
     try {
-      const res = await fetch(
+      const res = await safeFetch(
         `/api/tts-cache${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''}`,
       )
       const data = (await res.json().catch(() => ({}))) as {
@@ -112,7 +112,7 @@ export function TtsCacheManager() {
     setBusy(true)
     const tid = toast.loading('正在清除全部 TTS 缓存…')
     try {
-      const res = await fetch('/api/tts-cache', {
+      const res = await safeFetch('/api/tts-cache', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope: 'all' }),
@@ -132,7 +132,7 @@ export function TtsCacheManager() {
     setBusy(true)
     const tid = toast.loading(`正在清除「${title}」的缓存…`)
     try {
-      const res = await fetch('/api/tts-cache', {
+      const res = await safeFetch('/api/tts-cache', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope: 'card', cardId }),
@@ -150,7 +150,7 @@ export function TtsCacheManager() {
   const clearItem = async (id: string) => {
     if (busy) return
     try {
-      const res = await fetch('/api/tts-cache', {
+      const res = await safeFetch('/api/tts-cache', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: [id] }),
@@ -169,7 +169,7 @@ export function TtsCacheManager() {
     setBusy(true)
     const tid = toast.loading(`正在打包「${g.cardTitle}」的 ${g.items.length} 段缓存音频…`)
     try {
-      const res = await fetch('/api/tts/export', {
+      const res = await safeFetch('/api/tts/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

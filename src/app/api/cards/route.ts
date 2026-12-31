@@ -11,6 +11,7 @@ import { db } from '@/lib/db'
 import { getSessionUser } from '@/lib/auth'
 import { serializeCard } from '@/lib/card'
 import { normKeywordEntries } from '@/lib/cloze'
+import { apiFailure } from '@/lib/api-error'
 
 const TRASH_TTL_MS = 30 * 86400 * 1000 // 回收站保留 30 天，过期自动彻底删除
 
@@ -38,9 +39,7 @@ export async function GET(req: NextRequest) {
     })
     return NextResponse.json({ cards: cards.map(serializeCard) })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[GET /api/cards] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('GET /api/cards', err)
   }
 }
 
@@ -102,9 +101,7 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json(serializeCard(card), { status: 201 })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[POST /api/cards] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('POST /api/cards', err)
   }
 }
 
@@ -123,8 +120,6 @@ export async function DELETE(req: NextRequest) {
     }
     return NextResponse.json({ ok: true })
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[DELETE /api/cards] failed:', err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return apiFailure('DELETE /api/cards', err)
   }
 }
