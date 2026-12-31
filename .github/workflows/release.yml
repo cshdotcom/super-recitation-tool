@@ -65,6 +65,12 @@ jobs:
       - name: 接口集成测试（真实服务）
         run: bun run test:integration
 
+      - name: 安装 Chromium
+        run: bunx playwright install --with-deps chromium
+
+      - name: 浏览器 E2E
+        run: bun run test:e2e
+
       - name: 打包产物
         run: |
           VERSION="${{ steps.meta.outputs.version }}"

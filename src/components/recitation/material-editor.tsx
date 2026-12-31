@@ -553,6 +553,9 @@ function AutoTextarea({ value, register, resizeKey, onVoiceText, voiceContext, .
   )
 }
 
+// 新卡草稿的本地备份键（仅 card.id === '__draft__' 时使用）
+const DRAFT_STORAGE_KEY = 'sb-editor-draft-v1'
+
 // ---------- 主组件 ----------
 type FocusField = 'front' | 'back'
 interface FocusTarget {
@@ -585,8 +588,52 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
   const historyRef = React.useRef<MaterialBlock[][]>(history)
   const futureRef = React.useRef<MaterialBlock[][]>(future)
 
-  // ---- UI 状态 ----
+  // ---- 新卡草稿本地备份 ----
+  // 新卡（card.id === '__draft__'）在点「完成」之前服务端没有任何记录，
+  // 手机浏览器切后台被回收、误触刷新或手滑返回，都会把刚敲进去的整篇内容丢掉。
+  // 这里把草稿按 800ms 防抖写进 localStorage，重进编辑器时恢复；保存成功后清除。
+  const isDraftCard = card.id === '__draft__'
   const [title, setTitle] = React.useState(() => card.title?.trim() || '新材料')
+  React.useEffect(() => {
+    if (!isDraftCard) return
+    // 已带内容（例如「粘贴文本 → 跳过 AI 标记」直接进来）时不覆盖，避免旧草稿顶掉新内容
+    const hasContent = blocksRef.current.some(
+      (b) => (b.back ?? '').trim() !== '' || (b.front ?? '').trim() !== '',
+    )
+    if (hasContent) return
+    try {
+      const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY)
+      if (!raw) return
+      const saved = JSON.parse(raw) as { title?: string; blocks?: MaterialBlock[] }
+      if (!Array.isArray(saved.blocks) || saved.blocks.length === 0) return
+      const restored = saved.blocks.map((b) => ({
+        front: b.front ?? '',
+        back: b.back ?? '',
+        hidden: b.hidden === true,
+      }))
+      if (!restored.some((b) => (b.back ?? '').trim() !== '' || (b.front ?? '').trim() !== '')) return
+      setBlocks(restored)
+      if (typeof saved.title === 'string' && saved.title.trim() !== '') setTitle(saved.title)
+      toast.info('已恢复上次未保存的草稿')
+    } catch {
+      // 本地存储被禁用/内容损坏：按没有草稿处理
+    }
+  }, [isDraftCard])
+  React.useEffect(() => {
+    if (!isDraftCard) return
+    const timer = window.setTimeout(() => {
+      try {
+        const hasContent = blocks.some(
+          (b) => (b.back ?? '').trim() !== '' || (b.front ?? '').trim() !== '',
+        )
+        if (!hasContent) return
+        window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ title, blocks }))
+      } catch {
+        // 配额满/隐私模式：静默失败，不影响编辑
+      }
+    }, 800)
+    return () => window.clearTimeout(timer)
+  }, [isDraftCard, blocks, title])
   // ---- 未保存保护：初始快照 + dirty 判定（需求图：是否保存文章弹窗） ----
   const initialSnapRef = React.useRef<{ title: string; blocks: string } | null>(null)
   if (initialSnapRef.current === null) {
@@ -1928,6 +1975,12 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
     }
     const t = title.trim()
     if (onTitleChange && t && t !== (card.title ?? '')) onTitleChange(t)
+    try {
+      // 已落库，本地草稿备份作废
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY)
+    } catch {
+      // 忽略隐私模式下的异常
+    }
     onSave(finalBlocks)
     toast.success('已保存')
   }

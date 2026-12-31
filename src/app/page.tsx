@@ -176,6 +176,25 @@ function blocksToContent(blocks: MaterialBlock[]): string {
     .join('\n\n')
 }
 
+// 未保存的新卡草稿：刷新/被回收后仍能回到编辑器（配合 material-editor 里的本地草稿内容）
+const EDITOR_OPEN_KEY = 'sb-editor-open-v1'
+
+function markEditorOpen(title: string, content: string): void {
+  try {
+    window.localStorage.setItem(EDITOR_OPEN_KEY, JSON.stringify({ title, content }))
+  } catch {
+    // 隐私模式 / 配额满：忽略，退化为原行为
+  }
+}
+
+function clearEditorOpen(): void {
+  try {
+    window.localStorage.removeItem(EDITOR_OPEN_KEY)
+  } catch {
+    // ignore
+  }
+}
+
 export default function Page() {
   const router = useRouter()
   const { setTheme } = useTheme()
@@ -355,6 +374,34 @@ export default function Page() {
     void loadInitialData()
   }, [authed, loadInitialData])
 
+  // 刷新/被回收后回到未保存的新卡草稿：只恢复「编辑器是否开着」这一个开关，
+  // 正文由 material-editor 从本地草稿里取回，避免这里持有一份过期内容覆盖新输入。
+  const draftReopenRef = React.useRef(false)
+  React.useEffect(() => {
+    if (!authed || draftReopenRef.current || view !== 'home') return
+    draftReopenRef.current = true
+    let raw: string | null = null
+    try {
+      raw = window.localStorage.getItem(EDITOR_OPEN_KEY)
+    } catch {
+      return
+    }
+    if (!raw) return
+    try {
+      const saved = JSON.parse(raw) as { title?: string; content?: string }
+      setEditorMode('create')
+      setEditorTitle(typeof saved.title === 'string' ? saved.title : '')
+      setEditorDraft({
+        title: typeof saved.title === 'string' ? saved.title : '',
+        content: '',
+        blocks: [],
+      })
+      setView('material-editor')
+    } catch {
+      clearEditorOpen()
+    }
+  }, [authed, view])
+
   // Cleanup the debounced card-save timer on unmount.
   React.useEffect(() => {
     return () => {
@@ -457,6 +504,7 @@ export default function Page() {
         }
         let created = (await res.json()) as CardData
         setCards((prev) => [created, ...prev])
+        clearEditorOpen()
         setEditorMode(null)
         setEditorDraft(null)
         setView('reader')
@@ -589,6 +637,7 @@ export default function Page() {
     setEditorMode('create')
     setEditorTitle(payload.title || '')
     setEditorDraft({ title: payload.title || '', content: payload.content, blocks: [] })
+    markEditorOpen(payload.title || '', payload.content)
     setView('material-editor')
   }, [aiMarkPayload])
 
@@ -663,6 +712,7 @@ export default function Page() {
         content: payload.content,
         blocks: [],
       })
+      markEditorOpen(payload.title || '', payload.content)
       setView('material-editor')
     },
     [],
@@ -955,6 +1005,7 @@ export default function Page() {
     setEditorMode('create')
     setEditorTitle('')
     setEditorDraft({ title: '', content: '', blocks: [] })
+    markEditorOpen('', '')
     setView('material-editor')
   }, [])
 
@@ -1267,6 +1318,7 @@ export default function Page() {
           key={draftCard.id}
           card={draftCard}
           onBack={() => {
+            clearEditorOpen()
             setEditorMode(null)
             setEditorDraft(null)
             setView('home')

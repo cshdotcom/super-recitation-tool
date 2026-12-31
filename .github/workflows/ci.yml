@@ -85,3 +85,36 @@ jobs:
           name: standalone-build
           path: .next/standalone
           retention-days: 7
+
+  e2e:
+    name: 浏览器 E2E（Playwright）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: 安装依赖
+        run: bun install --frozen-lockfile
+      - name: 生成 Prisma Client
+        run: bunx prisma generate
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+      - name: 构建（E2E 跑真实产物）
+        run: bun run build
+        env:
+          DATABASE_URL: file:${{ github.workspace }}/db/custom.db
+      - name: 安装 Chromium
+        run: bunx playwright install --with-deps chromium
+      - name: 跑浏览器用例
+        run: bun run test:e2e
+      - name: 失败时留证据
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
