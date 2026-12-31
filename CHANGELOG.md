@@ -31,10 +31,18 @@
   现在探测失败先静默重试一次再报错。
 - 修正登录页与 SPA 的交互测试写法：`router.replace` 换页不触发 `load` 事件，
   `waitForURL` 会干等到超时，改为轮询 `location` 并断言页面元素。
+- **E2E 自身的两个时序坑（CI 首跑就炸，值得记下来）**：
+  ① 首启建表那一两秒里页面还没有表单，用「按钮个数是否为 0」判断注册/登录会误判，现在等两种表单
+  之一出现再分支；② SSR 表单在 hydrate 之前就能被 `fill` 填上，但按钮的 `onClick` 还没挂，
+  点「注册」毫无反应——现在先等登录页挂载后自己发的那次 `/api/auth/me` 返回，再操作。
+- **删库时机写错会伪造出「按钮点了没反应」**：把「清空测试库」写在 `playwright.config.ts` 顶层，
+  Playwright 会在主进程与 worker 进程各加载一次配置，worker 那次会把服务正在用的库文件从磁盘抹掉，
+  服务随后写库就报 `attempt to write a readonly database`（经浏览器请求日志定位到
+  `POST /api/auth/register` 500）。现在改由 `scripts/e2e-server.mjs` 在服务启动前清一次库。
 
 ### 验证
 
-- `bun run test:e2e`：4 passed（23.1s，真实 Chromium 146 + 构建产物）。
+- `bun run test:e2e`：4 passed（21.9s / 22.7s 连跑两遍，真实 Chromium 146 + 构建产物）。
 - `bun run test`：110 passed；`bun run test:integration`：22 passed；`tsc` 0 error；`eslint` 0 error。
 
 ## v2.20.1

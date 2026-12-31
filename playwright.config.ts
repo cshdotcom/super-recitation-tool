@@ -2,17 +2,12 @@ import { defineConfig, devices } from '@playwright/test'
 import path from 'node:path'
 
 // 浏览器端 E2E：跑的是真实构建产物（.next/standalone），不是 dev server。
-// 数据库用仓库内临时文件，globalSetup 会先删掉，保证「首次注册」这条路径可测。
+// 数据库文件固定一个路径，每次由 scripts/e2e-server.mjs 在服务启动前清空（详见该文件里的说明）。
 const PORT = Number(process.env.E2E_PORT ?? 3210)
-// 每次运行都用独立库文件：不依赖 globalSetup 与 webServer 的启动先后顺序，
-// 也不可能被上一次跑剩下的账号带到「登录模式」里。
-const RUN_STAMP = `${process.pid}-${Date.now()}`
-const DB_PATH = path.join(process.cwd(), 'tests', 'e2e', '.data', `e2e-${RUN_STAMP}.db`)
-process.env.E2E_DB_PATH = DB_PATH
+const DB_PATH = path.join(process.cwd(), 'tests', 'e2e', '.data', 'e2e.db')
 
 export default defineConfig({
   testDir: './tests/e2e',
-  globalSetup: './tests/e2e/global-setup.ts',
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
@@ -29,7 +24,7 @@ export default defineConfig({
   },
   projects: [{ name: 'mobile-chromium', use: { ...devices['Pixel 5'] } }],
   webServer: {
-    command: 'node .next/standalone/server.js',
+    command: 'node scripts/e2e-server.mjs',
     // 用会读库的接口做就绪探针：/api/version 不碰数据库，会在建表完成前误判「已就绪」
     url: `http://127.0.0.1:${PORT}/api/auth/me`,
     reuseExistingServer: false,
