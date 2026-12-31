@@ -100,6 +100,14 @@ jobs:
       - name: Lint（带 warning 预算）
         run: bun run lint
 
+      - name: schema.sql 必须与 schema.prisma 一致
+        run: |
+          bunx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > /tmp/schema.now.sql
+          if ! diff -u prisma/schema.sql /tmp/schema.now.sql; then
+            echo "::error::prisma/schema.sql 与 schema.prisma 不一致，拒绝发版"
+            exit 1
+          fi
+
       - name: 单元测试
         run: bun run test
 

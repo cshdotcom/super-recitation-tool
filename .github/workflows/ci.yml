@@ -37,8 +37,18 @@ jobs:
           DATABASE_URL: file:${{ github.workspace }}/db/custom.db
       - name: 类型检查
         run: bunx tsc --noEmit
-      - name: Lint
+      - name: Lint（带 warning 预算）
         run: bun run lint
+      # 空库首启靠 prisma/schema.sql 建表（standalone 里没有 prisma CLI）。这份 DDL 是从
+      # schema.prisma 生成的副本，改了模型忘了重新生成，新库就会少表/少列，且只在真实部署时炸。
+      - name: schema.sql 必须与 schema.prisma 一致
+        run: |
+          bunx prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > /tmp/schema.now.sql
+          if ! diff -u prisma/schema.sql /tmp/schema.now.sql; then
+            echo "::error::prisma/schema.sql 与 schema.prisma 不一致：请运行 bun run db:schema 重新生成并提交"
+            exit 1
+          fi
+          echo "schema.sql 与 schema.prisma 一致"
 
   test:
     name: 单元测试

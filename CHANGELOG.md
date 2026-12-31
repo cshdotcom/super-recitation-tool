@@ -3,6 +3,27 @@
 本文件记录每个已发布版本的实际改动。发版说明由 `.github/workflows/release.yml` 按版本号从本文件抽取，
 不再手工另写一份，避免说明与代码脱节。
 
+## v2.20.6
+
+**主题：最后一道没人守的门——schema.sql 漂移。**
+
+v2.20.5 把发布门禁补齐后，我把「还有哪件事改错了现在不会被发现」过了一遍，剩这一条：
+
+- 空库首启靠 `prisma/schema.sql` 建表（standalone 里没有 prisma CLI，见 v2.20.1）。
+  这份 DDL 是 `schema.prisma` 的生成副本。**改了模型忘了重新生成**，CI 全绿、发版成功，
+  但用户拿到的新库会少表/少列——只有真实部署那一步才炸。
+
+### 新增门禁
+
+- CI 的 `类型检查 + Lint` job 与 Release 的打包 job 都加了「`schema.sql` 必须与 `schema.prisma` 一致」：
+  现场跑 `prisma migrate diff --from-empty --to-schema-datamodel` 再 `diff -u`，不一致直接红，
+  并提示运行 `bun run db:schema` 重新生成。当前实测两份逐字节一致（10595 B）。
+
+### 验证
+
+- 本地复现：生成结果与仓库内 `prisma/schema.sql` 逐字节相同（`diff -q` IDENTICAL）。
+- 发布后由 `verify-artifact` job 自动复验产物（下载 → sha256 → 解压 → 空库起服务 → 真浏览器）。
+
 ## v2.20.5
 
 **主题：把「门禁」本身当产品做了一遍——旧门禁只拦了一部分，剩下的都是发版踩过的坑。**
