@@ -23,6 +23,27 @@ function splitStatements(sql: string): string[] {
     .filter(Boolean)
 }
 
+/**
+ * SQLite 的库文件父目录不存在时，Prisma 只会抛 `Error code 14: Unable to open the database file`，
+ * 而且是在每次请求里抛——页面能开、一登录就 500，日志也看不出是「目录没建」。
+ * 部署时把 DATABASE_URL 指到 /data/db/app.db 这类还没建出来的目录很常见，
+ * 所以这里按 DATABASE_URL 把父目录补出来（只处理本地 file: 协议，内存库与远端连接跳过）。
+ */
+function ensureDatabaseDir(): void {
+  const url = process.env.DATABASE_URL ?? ''
+  if (!url.startsWith('file:')) return
+  const raw = url.slice('file:'.length).split('?')[0]
+  if (!raw || raw === ':memory:') return
+  // Prisma 对相对路径的解析基准随运行方式变化，绝对路径也照样能建，这里只补目录、不改路径
+  const dbFile = path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw)
+  const dir = path.dirname(dbFile)
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+  } catch (err) {
+    console.warn(`[db-bootstrap] 无法创建数据库目录 ${dir}：`, err)
+  }
+}
+
 function schemaPath(): string[] {
   // standalone 里 cwd 就是产物根；源码运行时 cwd 是仓库根
   return [
@@ -35,6 +56,8 @@ export async function ensureDatabaseSchema(): Promise<void> {
   if (done) return
   done = true
   if (process.env.DB_AUTOINIT === '0') return
+  // 建表之前先保证库文件放得下：否则后面每条语句都会栽在同一个「打不开数据库文件」上
+  ensureDatabaseDir()
 
   try {
     // 探一张必然存在的表；能查通就说明库已初始化

@@ -3,6 +3,36 @@
 本文件记录每个已发布版本的实际改动。发版说明由 `.github/workflows/release.yml` 按版本号从本文件抽取，
 不再手工另写一份，避免说明与代码脱节。
 
+## v2.20.3
+
+**主题：把「解压到干净机器上跑不起来」的最后一类场景干掉。**
+
+发完 v2.20.2 我按发布产物做空库复验时，故意把库指到一个还不存在的目录
+（`DATABASE_URL=file:/…/store/fresh.db`），结果又撞回老朋友：
+
+```
+[instrumentation] 数据库初始化失败：PrismaClientInitializationError:
+Error querying the database: Error code 14: Unable to open the database file
+```
+
+页面能打开、`/api/version` 正常，注册/建卡全 500。这不是测试环境的毛病——把库放到
+`/data/db/app.db`、`./store/app.db` 这类还没建出来的目录是极常见的部署写法。
+
+### 修复
+
+- 首启初始化前先按 `DATABASE_URL` 把库文件的父目录补出来（`mkdir -p` 语义，只处理本地 `file:`，
+  内存库与远端连接跳过；建不出来只告警不阻断）。这样「目录没建」不再伪装成「数据库坏了」。
+
+### 新增回归
+
+- `tests/integration/missing-db-dir.test.ts`：只给路径、两层目录都不创建，断言①服务把目录建出来、
+  ②库文件落在指定路径、③这种路径下还能真的写库（注册 201）。集成测试 22 → 24 例。
+
+### 验证
+
+- `bun run test` 110 passed；`bun run test:integration` 24 passed；`bun run test:e2e` 4 passed；
+  `tsc` 0 error；`eslint` 0 error / 230 warning。
+
 ## v2.20.2
 
 **主题：真浏览器里跑一遍，然后把它跑出来的问题修掉。**
