@@ -612,8 +612,15 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
         hidden: b.hidden === true,
       }))
       if (!restored.some((b) => (b.back ?? '').trim() !== '' || (b.front ?? '').trim() !== '')) return
+      // 必须同时写 ref：编辑器所有「读当前内容」的动作（完成/复制/导出/AI 标记）都走 blocksRef，
+      // 只 setBlocks 的话画面里有字、blocksRef 里还是空的，点「完成」会报「内容为空，无法保存」。
+      blocksRef.current = restored
       setBlocks(restored)
-      if (typeof saved.title === 'string' && saved.title.trim() !== '') setTitle(saved.title)
+      if (typeof saved.title === 'string' && saved.title.trim() !== '') {
+        setTitle(saved.title)
+        // 父级保存时读的是自己的 editorTitle，不同步过去就会存成「未命名卡片」
+        onTitleChange?.(saved.title.trim())
+      }
       toast.info('已恢复上次未保存的草稿')
     } catch {
       // 本地存储被禁用/内容损坏：按没有草稿处理
@@ -1750,7 +1757,8 @@ export function MaterialEditor(props: MaterialEditorProps): React.JSX.Element {
         changes?: Array<{ from: string; reason: string; approved: boolean }>
       },
     ) => {
-      if (!card.id || before === after) return
+      // 新卡草稿的占位 id 不是真卡片，上报历史只会拿到 400（还会在控制台留一条红字）
+      if (!card.id || card.id === '__draft__' || before === after) return
       void fetch('/api/format-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

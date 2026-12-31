@@ -1,6 +1,6 @@
 {
   "name": "nextjs_tailwind_shadcn_ts",
-  "version": "2.20.3",
+  "version": "2.20.4",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0 2>&1 | tee dev.log",
@@ -18,7 +18,8 @@
     "test:all": "bun test src && bun test tests/integration && playwright test",
     "verify": "bun run typecheck && bun run lint && bun run test",
     "db:schema": "prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script > prisma/schema.sql",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "verify:artifact": "node scripts/verify-artifact.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

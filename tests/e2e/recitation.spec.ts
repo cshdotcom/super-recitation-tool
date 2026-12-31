@@ -110,6 +110,16 @@ test.describe.serial('核心链路', () => {
     const values = await page.locator('textarea').evaluateAll((els) => els.map((e) => (e as HTMLTextAreaElement).value))
     expect(values.some((v) => v.includes('夜来风雨声'))).toBe(true)
     await page.screenshot({ path: 'test-results/draft-restored.png' })
+
+    // 恢复出来只是「看得见」不算数：必须还能直接点完成保存。
+    // （曾经只 setBlocks 没同步 blocksRef，画面有字但一保存就报「内容为空，无法保存」。）
+    const title = '草稿保存回归'
+    await page.fill('input[placeholder="输入材料标题"]', title)
+    await page.getByRole('button', { name: '完成' }).click()
+    await expect(page.getByText(/已创建背书卡|已保存/).first()).toBeVisible({ timeout: 15000 })
+    await page.waitForTimeout(1200)
+    await page.goto('/')
+    await expect(page.getByText(title).first()).toBeVisible({ timeout: 15000 })
   })
 
   test('错误口令给中文提示且不泄漏内部实现', async ({ page }) => {
